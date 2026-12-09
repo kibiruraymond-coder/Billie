@@ -12,9 +12,11 @@ import { setupTill } from "./actions";
 export default async function PosPage() {
   const till = await getTillSession();
   const owner = await getOwner();
-  const shop = till ? await getOwnedShop(till.ownerId, till.shopId) : null;
+  const tillShop = till ? await getOwnedShop(till.ownerId, till.shopId) : null;
+  // A till set up under another Billie account is replaced when a different owner logs in here.
+  const shop = tillShop && (!owner || owner.id === tillShop.ownerId) ? tillShop : null;
 
-  // 1. This device is not a till yet.
+  // 1. This device is not a till yet (or not a till for the owner who is logged in).
   if (!shop) {
     if (!owner) {
       return (
