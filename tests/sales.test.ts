@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 const url = process.env.TEST_DATABASE_URL;
 
 describe.skipIf(!url)("cash sales", () => {
+  const run = Date.now().toString(36); // keeps ids unique when the test database is reused
   let mod: typeof import("@/lib/sales");
   let db: typeof import("@/db").db;
   let schema: typeof import("@/db").schema;
@@ -72,7 +73,7 @@ describe.skipIf(!url)("cash sales", () => {
   it("saves an offline sale only once, at the price the till showed", async () => {
     const input = {
       lines: [{ productId: milkId, quantity: 2 }],
-      clientId: "offline-abc",
+      clientId: `offline-${run}`,
       priceOverrides: new Map([[milkId, 6000]]),
       payment: { method: "cash" as const, tenderedCents: 12000 },
     };
@@ -87,14 +88,14 @@ describe.skipIf(!url)("cash sales", () => {
     const { items } = await mod.priceCart(ownerId, [{ productId: sugarId, quantity: 1 }]);
     await db.insert(schema.mpesaRequests).values({
       shopId,
-      checkoutRequestId: "ws_CO_test1",
+      checkoutRequestId: `ws_CO_test1-${run}`,
       phone: "254712345678",
       amountCents: 18000,
       cartJson: JSON.stringify(items),
       sellerJson: JSON.stringify(seller()),
     });
-    const first = await mp.settleMpesa("ws_CO_test1", { resultCode: 0, receiptNumber: "TLK2AB3CDE", amount: 180 });
-    const again = await mp.settleMpesa("ws_CO_test1", { resultCode: 0, receiptNumber: "TLK2AB3CDE", amount: 180 });
+    const first = await mp.settleMpesa(`ws_CO_test1-${run}`, { resultCode: 0, receiptNumber: "TLK2AB3CDE", amount: 180 });
+    const again = await mp.settleMpesa(`ws_CO_test1-${run}`, { resultCode: 0, receiptNumber: "TLK2AB3CDE", amount: 180 });
     expect(first?.status).toBe("paid");
     expect(again?.saleId).toBe(first?.saleId);
     const pays = await db.select().from(schema.payments).where(eq(schema.payments.saleId, first!.saleId!));
@@ -104,8 +105,8 @@ describe.skipIf(!url)("cash sales", () => {
   it("does not save a sale when the customer cancels or underpays", async () => {
     const mp = await import("@/lib/mpesa-payments");
     for (const [id, res] of [
-      ["ws_CO_cancel", { resultCode: 1032, resultDesc: "Request cancelled by user" }],
-      ["ws_CO_short", { resultCode: 0, amount: 1, receiptNumber: "X" }],
+      [`ws_CO_cancel-${run}`, { resultCode: 1032, resultDesc: "Request cancelled by user" }],
+      [`ws_CO_short-${run}`, { resultCode: 0, amount: 1, receiptNumber: "X" }],
     ] as const) {
       await db.insert(schema.mpesaRequests).values({
         shopId, checkoutRequestId: id, phone: "254712345678", amountCents: 18000, cartJson: "[]", sellerJson: JSON.stringify(seller()),
