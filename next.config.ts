@@ -1,9 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Billie is almost entirely per-user, per-shop data, so pages render on request.
   turbopack: {
     rules: {
       "*.css": {

@@ -1,0 +1,156 @@
+"use server";
+import { and, eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { db, schema } from "@/db";
+import { requireOwner } from "@/lib/auth";
+import { getBackOffice } from "@/lib/current-shop";
+import { str, type FormState } from "@/lib/form";
+import { toCents } from "@/lib/money";
+import { changeStock } from "@/lib/sales";
+
+const productSchema = z.object({
+  name: z.string().min(1, "Enter the product name").max(160),
+  barcode: z.string().max(64).optional(),
+  category: z.string().max(80).optional(),
+  unit: z.enum(["piece", "kg", "litre", "pack"]),
+  priceCents: z.number().int("Enter a valid price").positive("Price must be more than 0"),
+  costCents: z.number().int("Enter a valid cost").min(0),
+  taxType: z.enum(["vat16", "zero", "exempt"]),
+});
+
+function readProduct(fd: FormData) {
+  return productSchema.safeParse({
+    name: str(fd, "name"),
+    barcode: str(fd, "barcode") || undefined,
+    category: str(fd, "category") || undefined,
+    unit: str(fd, "unit") || "piece",
+    priceCents: toCents(str(fd, "price")),
+    costCents: str(fd, "cost") ? toCents(str(fd, "cost")) : 0,
+    taxType: str(fd, "taxType") || "vat16",
+  });
+}
+
+async function categoryId(ownerId: number, name?: string) {
+  if (!name) return null;
+  await db.insert(schema.categories).values({ ownerId, name }).onDuplicateKeyUpdate({ set: { name } });
+  const [c] = await db
+    .select({ id: schema.categories.id })
+    .from(schema.categories)
+    .where(and(eq(schema.categories.ownerId, ownerId), eq(schema.categories.name, name)));
+  return c.id;
+}
+
+async function barcodeTaken(ownerId: number, barcode: string | undefined, exceptId?: number) {
+  if (!barcode) return false;
+  const [p] = await db
+    .select({ id: schema.products.id })
+    .from(schema.products)
+    .where(and(eq(schema.products.ownerId, ownerId), eq(schema.products.barcode, barcode)));
+  return !!p && p.id !== exceptId;
+}
+
+export async function createProduct(_: FormState, fd: FormData): Promise<FormState> {
+  const { owner, shop } = await getBackOffice();
+  const parsed = readProduct(fd);
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  const d = parsed.data;
+  if (await barcodeTaken(owner.id, d.barcode)) return { error: "Another product already has this barcode" };
+
+  const [res] = await db.insert(schema.products).values({
+    ownerId: owner.id,
+    name: d.name,
+    barcode: d.barcode ?? null,
+    categoryId: await categoryId(owner.id, d.category),
+    unit: d.unit,
+    priceCents: d.priceCents,
+    costCents: d.costCents,
+    taxType: d.taxType,
+  });
+
+  const opening = Number(str(fd, "openingStock") || 0);
+  const low = Number(str(fd, "lowStockLevel") || 0);
+  await db
+    .insert(schema.stock)
+    .values({ shopId: shop.id, productId: res.insertId, quantity: 0, lowStockLevel: low > 0 ? low : 0 });
+  if (opening > 0) {
+    await changeStock({
+      shopId: shop.id,
+      productId: res.insertId,
+      change: opening,
+      reason: "receive",
+      note: "Opening stock",
+      byName: owner.name,
+    });
+  }
+  revalidatePath("/dashboard/products");
+  return { ok: `${d.name} added` };
+}
+
+export async function updateProduct(_: FormState, fd: FormData): Promise<FormState> {
+  const owner = await requireOwner();
+  const id = Number(fd.get("id"));
+  const parsed = readProduct(fd);
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  const d = parsed.data;
+  if (await barcodeTaken(owner.id, d.barcode, id)) return { error: "Another product already has this barcode" };
+  await db
+    .update(schema.products)
+    .set({
+      name: d.name,
+      barcode: d.barcode ?? null,
+      categoryId: await categoryId(owner.id, d.category),
+      unit: d.unit,
+      priceCents: d.priceCents,
+      costCents: d.costCents,
+      taxType: d.taxType,
+      active: fd.get("active") === "on",
+    })
+    .where(and(eq(schema.products.id, id), eq(schema.products.ownerId, owner.id)));
+  revalidatePath("/dashboard/products");
+  redirect("/dashboard/products");
+}
+
+/**
+ * Bulk import from pasted spreadsheet rows:
+ * name, barcode, price, cost, stock, category  (comma or tab separated)
+ */
+export async function importProducts(_: FormState, fd: FormData): Promise<FormState> {
+  const { owner, shop } = await getBackOffice();
+  const text = str(fd, "rows");
+  const rows = text.split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
+  let added = 0;
+  const problems: string[] = [];
+  for (const [i, row] of rows.entries()) {
+    const cols = row.split(row.includes("\t") ? "\t" : ",").map((c) => c.trim());
+    const [name, barcode, price, cost, qty, category] = cols;
+    if (i === 0 && /name/i.test(name) && /price/i.test(row)) continue; // header row
+    const priceCents = toCents(price ?? "");
+    if (!name || !(priceCents > 0)) {
+      problems.push(`Line ${i + 1}: needs a name and a price`);
+      continue;
+    }
+    if (await barcodeTaken(owner.id, barcode || undefined)) {
+      problems.push(`Line ${i + 1}: barcode ${barcode} already used`);
+      continue;
+    }
+    const [res] = await db.insert(schema.products).values({
+      ownerId: owner.id,
+      name,
+      barcode: barcode || null,
+      priceCents,
+      costCents: cost ? Math.max(0, toCents(cost) || 0) : 0,
+      categoryId: await categoryId(owner.id, category || undefined),
+    });
+    await db.insert(schema.stock).values({ shopId: shop.id, productId: res.insertId, quantity: 0 });
+    const q = Number(qty);
+    if (q > 0) {
+      await changeStock({ shopId: shop.id, productId: res.insertId, change: q, reason: "receive", note: "Import", byName: owner.name });
+    }
+    added++;
+  }
+  revalidatePath("/dashboard/products");
+  if (problems.length) return { error: `Added ${added}. Skipped: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? "…" : ""}` };
+  return { ok: `Added ${added} products` };
+}

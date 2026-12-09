@@ -1,0 +1,72 @@
+import { notFound } from "next/navigation";
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/db";
+import { getOwner, getSeller } from "@/lib/auth";
+import { formatKes } from "@/lib/money";
+import { formatShopTime } from "@/lib/time";
+import { PrintOnLoad } from "@/components/pos/PrintOnLoad";
+
+export default async function ReceiptPage({ params, searchParams }: PageProps<"/pos/receipt/[id]">) {
+  const id = Number((await params).id);
+  const print = (await searchParams).print === "1";
+  const [sale] = await db.select().from(schema.sales).where(eq(schema.sales.id, id));
+  if (!sale) notFound();
+  const [shop] = await db.select().from(schema.shops).where(eq(schema.shops.id, sale.shopId));
+
+  // Only the shop's owner, or someone selling at that shop's till, can see it.
+  const [owner, seller] = await Promise.all([getOwner(), getSeller()]);
+  const allowed = owner?.id === shop.ownerId || seller?.shopId === shop.id;
+  if (!allowed) notFound();
+
+  const [items, pays] = await Promise.all([
+    db.select().from(schema.saleItems).where(eq(schema.saleItems.saleId, id)),
+    db.select().from(schema.payments).where(eq(schema.payments.saleId, id)),
+  ]);
+
+  return (
+    <main className="mx-auto w-[80mm] bg-white p-3 font-mono text-[12px] leading-tight text-black">
+      {print && <PrintOnLoad />}
+      <div className="text-center">
+        <div className="text-base font-bold">{shop.name}</div>
+        {shop.location && <div>{shop.location}</div>}
+        {shop.phone && <div>Tel {shop.phone}</div>}
+        {shop.kraPin && <div>KRA PIN {shop.kraPin}</div>}
+      </div>
+      <div className="my-2 border-t border-dashed border-black" />
+      <div className="flex justify-between"><span>Receipt #{sale.receiptNo}</span><span>{formatShopTime(sale.createdAt)}</span></div>
+      <div>Served by {sale.sellerName}</div>
+      {sale.status === "voided" && <div className="mt-1 text-center font-bold">*** VOIDED ***</div>}
+      <div className="my-2 border-t border-dashed border-black" />
+      {items.map((i) => (
+        <div key={i.id} className="mb-1">
+          <div>{i.name}</div>
+          <div className="flex justify-between pl-2">
+            <span>{i.quantity} × {formatKes(i.unitPriceCents).replace("KES ", "")}</span>
+            <span>{formatKes(i.lineTotalCents).replace("KES ", "")}</span>
+          </div>
+        </div>
+      ))}
+      <div className="my-2 border-t border-dashed border-black" />
+      <div className="flex justify-between text-sm font-bold"><span>TOTAL</span><span>{formatKes(sale.totalCents)}</span></div>
+      {pays.map((p) => (
+        <div key={p.id} className="flex justify-between">
+          <span>{p.method === "cash" ? "Cash" : "M-Pesa"}{p.reference ? ` ${p.reference}` : ""}</span>
+          <span>{formatKes(p.method === "cash" ? sale.paidCents : p.amountCents).replace("KES ", "")}</span>
+        </div>
+      ))}
+      {sale.changeCents > 0 && (
+        <div className="flex justify-between"><span>Change</span><span>{formatKes(sale.changeCents).replace("KES ", "")}</span></div>
+      )}
+      <div className="my-2 border-t border-dashed border-black" />
+      <div className="text-center">{shop.receiptFooter || "Thank you for shopping with us!"}</div>
+      <div className="mt-1 text-center text-[10px]">Powered by Billie</div>
+      <div className="no-print mt-4 flex gap-2 font-sans">
+        <PrintButton />
+      </div>
+    </main>
+  );
+}
+
+function PrintButton() {
+  return <PrintOnLoad button />;
+}
