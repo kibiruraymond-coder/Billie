@@ -4,6 +4,8 @@ import { getOwnedShop, requireOwner } from "@/lib/auth";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ShopFields } from "@/components/ShopFields";
+import { MpesaSettings } from "@/components/MpesaSettings";
+import { callbackUrl } from "@/lib/mpesa-payments";
 import { updateShop } from "../actions";
 
 export default async function ShopSettings({ params }: PageProps<"/dashboard/shops/[id]">) {
@@ -19,7 +21,8 @@ export default async function ShopSettings({ params }: PageProps<"/dashboard/sho
         <ShopFields s={shop} />
         <SubmitButton>Save</SubmitButton>
       </ActionForm>
-      <p className="mt-4 text-xs text-slate-500">M-Pesa and KRA eTIMS settings will appear here in the next step.</p>
+      <h2 className="mb-3 mt-8 text-lg font-semibold">M-Pesa</h2>
+      <MpesaSettings shop={shop} callbackUrl={callbackUrl()} />
     </section>
   );
 }

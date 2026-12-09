@@ -77,6 +77,8 @@ export default async function PosPage() {
       shopName={shop.name}
       seller={{ name: seller.name, role: seller.role }}
       products={products.map((p) => ({ ...p, stock: p.stock === null ? null : Number(p.stock) }))}
+      mpesaEnabled={shop.mpesaEnabled}
+      receiptHeader={{ name: shop.name, location: shop.location, phone: shop.phone, kraPin: shop.kraPin, footer: shop.receiptFooter }}
     />
   );
 }

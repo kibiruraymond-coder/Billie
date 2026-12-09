@@ -11,8 +11,9 @@ Billie is an online point-of-sale system for shops and supermarkets in Kenya. Ca
 - Staff with 4 to 6 digit PINs, as cashiers or managers
 - Till: set a device up once as a shop's till, cashiers unlock it with their PIN, scan barcodes or tap products, take cash with change shown, and print an 80 mm receipt
 - Sales list for today, the last 7 days, or the last 30 days
-
-Coming next: M-Pesa STK push, KRA eTIMS invoices, SMS receipts, refunds and voids, more reports, and offline selling.
+- M-Pesa: the cashier types the customer's number and a PIN prompt pops up on their phone (Daraja STK push). The sale saves itself when Safaricom confirms. If the prompt fails, the cashier can type the M-Pesa code from a payment the customer made to the till themselves.
+- Voids: cashiers need a manager's PIN; the stock goes back.
+- Offline selling: the till page opens without internet, cash and M-Pesa-code sales are kept on the device, and they sync when the connection returns.
 
 ## Tech
 
@@ -40,7 +41,15 @@ Next.js 16 (App Router, server actions), TypeScript, Tailwind CSS 4, Drizzle ORM
 4. Set environment variables:
    - `DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/DATABASE`
    - `SESSION_SECRET=` a random string of at least 32 characters
-5. Turn on HTTPS for the domain. M-Pesa payment confirmations will need it.
+   - `SECRETS_KEY=` another random string, used to encrypt each shop's M-Pesa keys. Never change it once shops have saved keys.
+   - `APP_URL=https://your-domain` so Safaricom knows where to send payment results
+5. Turn on HTTPS for the domain. M-Pesa payment confirmations need it.
+
+## M-Pesa set-up for a shop
+
+1. On the Safaricom developer portal, create an app with M-Pesa Express. Test with the sandbox short code 174379 first.
+2. In Billie, open Shops, then the shop's Settings, and fill in the M-Pesa section: account type (till or paybill), short code, till number, consumer key, consumer secret and passkey.
+3. When going live, give Safaricom the callback URL shown on that page, then switch Mode to Live.
 
 ## Checks
 

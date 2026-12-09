@@ -1,0 +1,79 @@
+"use client";
+import { useEffect, useState, useTransition } from "react";
+import { recentSales, voidFromTill } from "@/app/pos/actions";
+import { formatKes } from "@/lib/money";
+import { formatShopTime } from "@/lib/time";
+
+type Row = Awaited<ReturnType<typeof recentSales>>[number];
+
+export function RecentSales({ canVoid, onClose }: { canVoid: boolean; onClose: () => void }) {
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [voiding, setVoiding] = useState<Row | null>(null);
+  const [reason, setReason] = useState("");
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+
+  const load = () => recentSales().then(setRows).catch(() => setRows([]));
+  useEffect(() => { load(); }, []);
+
+  const doVoid = () =>
+    start(async () => {
+      setError(null);
+      const r = await voidFromTill({ saleId: voiding!.id, reason, managerPin: pin || undefined });
+      if (!r.ok) return setError(r.error);
+      setVoiding(null);
+      setReason("");
+      setPin("");
+      load();
+    });
+
+  return (
+    <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Recent sales">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Recent sales</h2>
+          <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+        </div>
+        {voiding ? (
+          <div className="space-y-3">
+            <p className="text-sm">
+              Void receipt <b>#{voiding.receiptNo}</b> for {formatKes(voiding.totalCents)}? The items go back into stock. Give the customer their money back.
+            </p>
+            <div>
+              <label className="label" htmlFor="reason">Reason</label>
+              <input id="reason" className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Customer returned the item" autoFocus />
+            </div>
+            {!canVoid && (
+              <div>
+                <label className="label" htmlFor="mgrpin">Manager PIN</label>
+                <input id="mgrpin" className="input" type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} />
+              </div>
+            )}
+            {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p>}
+            <div className="flex gap-2">
+              <button type="button" className="btn-secondary" onClick={() => { setVoiding(null); setError(null); }}>Back</button>
+              <button type="button" className="btn-danger" disabled={pending} onClick={doVoid}>{pending ? "Voiding…" : "Void sale"}</button>
+            </div>
+          </div>
+        ) : rows === null ? (
+          <p className="text-sm text-slate-500">Loading…</p>
+        ) : (
+          <ul className="divide-y divide-slate-100 text-sm">
+            {rows.map((r) => (
+              <li key={r.id} className={`flex items-center gap-2 py-2 ${r.status === "voided" ? "text-slate-400 line-through" : ""}`}>
+                <a className="font-medium text-teal-800" href={`/pos/receipt/${r.id}?print=1`} target="_blank" rel="noopener">#{r.receiptNo}</a>
+                <span className="text-slate-500">{formatShopTime(new Date(r.createdAt))} · {r.sellerName}</span>
+                <span className="ml-auto font-semibold">{formatKes(r.totalCents)}</span>
+                {r.status !== "voided" && (
+                  <button type="button" className="rounded px-2 py-1 text-xs text-red-700 hover:bg-red-50" onClick={() => setVoiding(r)}>Void</button>
+                )}
+              </li>
+            ))}
+            {rows.length === 0 && <li className="py-4 text-center text-slate-500">No sales yet.</li>}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

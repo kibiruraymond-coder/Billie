@@ -4,99 +4,202 @@ import { db, schema } from "@/db";
 import { lineTotal, roundQty } from "./money";
 import type { Seller } from "./auth";
 
-export type SaleInput = {
-  lines: { productId: number; quantity: number }[];
-  cashTenderedCents: number;
-};
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export class SaleError extends Error {}
 
-/**
- * Records a cash sale in one transaction: prices come from the database (never
- * the browser), stock goes down, and the shop's next receipt number is taken.
- * Stock may go below zero, because shops often sell items before recording them.
- */
-export async function createCashSale(seller: Seller, input: SaleInput) {
+export type PricedItem = {
+  productId: number;
+  name: string;
+  quantity: number;
+  unitPriceCents: number;
+  unitCostCents: number;
+  lineTotalCents: number;
+  taxType: "vat16" | "zero" | "exempt";
+};
+
+export type Payment =
+  | { method: "cash"; tenderedCents: number }
+  | { method: "mpesa"; reference: string | null; phone?: string | null; manual: boolean };
+
+function mergeLines(lines: { productId: number; quantity: number }[]) {
   const wanted = new Map<number, number>();
-  for (const l of input.lines) {
+  for (const l of lines) {
     const q = roundQty(Number(l.quantity));
     if (!Number.isInteger(l.productId) || !(q > 0)) throw new SaleError("Invalid item in cart");
     wanted.set(l.productId, roundQty((wanted.get(l.productId) ?? 0) + q));
   }
   if (wanted.size === 0) throw new SaleError("The cart is empty");
+  return wanted;
+}
 
-  return db.transaction(async (tx) => {
-    const products = await tx
-      .select()
-      .from(schema.products)
-      .where(
-        and(
-          eq(schema.products.ownerId, seller.ownerId),
-          inArray(schema.products.id, [...wanted.keys()]),
-        ),
-      );
-    if (products.length !== wanted.size) throw new SaleError("Some items are no longer available");
+/**
+ * Prices a cart from the database (never from the browser).
+ * `priceOverrides` is only used for sales made offline, where the customer
+ * already paid the price the till showed at the time.
+ */
+export async function priceCart(
+  ownerId: number,
+  lines: { productId: number; quantity: number }[],
+  priceOverrides?: Map<number, number>,
+  tx: Tx | typeof db = db,
+) {
+  const wanted = mergeLines(lines);
+  const products = await tx
+    .select()
+    .from(schema.products)
+    .where(and(eq(schema.products.ownerId, ownerId), inArray(schema.products.id, [...wanted.keys()])));
+  if (products.length !== wanted.size) throw new SaleError("Some items are no longer available");
+  const items: PricedItem[] = products.map((p) => {
+    if (!p.active && !priceOverrides) throw new SaleError(`${p.name} is no longer sold`);
+    const quantity = wanted.get(p.id)!;
+    const unitPriceCents = priceOverrides?.get(p.id) ?? p.priceCents;
+    return {
+      productId: p.id,
+      name: p.name,
+      quantity,
+      unitPriceCents,
+      unitCostCents: p.costCents,
+      lineTotalCents: lineTotal(quantity, unitPriceCents),
+      taxType: p.taxType,
+    };
+  });
+  return { items, totalCents: items.reduce((s, i) => s + i.lineTotalCents, 0) };
+}
 
-    const items = products.map((p) => {
-      if (!p.active) throw new SaleError(`${p.name} is no longer sold`);
-      const quantity = wanted.get(p.id)!;
-      return {
-        productId: p.id,
-        name: p.name,
-        quantity,
-        unitPriceCents: p.priceCents,
-        unitCostCents: p.costCents,
-        lineTotalCents: lineTotal(quantity, p.priceCents),
-        taxType: p.taxType,
-      };
-    });
-    const totalCents = items.reduce((s, i) => s + i.lineTotalCents, 0);
-    if (input.cashTenderedCents < totalCents) throw new SaleError("Cash given is less than the total");
+/** Saves a priced sale inside an open transaction: receipt number, items, payment, stock. */
+export async function saveSaleTx(
+  tx: Tx,
+  seller: Seller,
+  items: PricedItem[],
+  payment: Payment,
+  opts: { clientId?: string; createdAt?: Date } = {},
+) {
+  const totalCents = items.reduce((s, i) => s + i.lineTotalCents, 0);
+  const paidCents = payment.method === "cash" ? payment.tenderedCents : totalCents;
+  if (paidCents < totalCents) throw new SaleError("Cash given is less than the total");
 
-    const [shop] = await tx
-      .select({ next: schema.shops.nextReceiptNo })
-      .from(schema.shops)
-      .where(eq(schema.shops.id, seller.shopId))
-      .for("update");
-    const receiptNo = shop.next;
+  const [shop] = await tx
+    .select({ next: schema.shops.nextReceiptNo })
+    .from(schema.shops)
+    .where(eq(schema.shops.id, seller.shopId))
+    .for("update");
+  const receiptNo = shop.next;
+  await tx.update(schema.shops).set({ nextReceiptNo: receiptNo + 1 }).where(eq(schema.shops.id, seller.shopId));
+
+  const [res] = await tx.insert(schema.sales).values({
+    shopId: seller.shopId,
+    receiptNo,
+    staffId: seller.staffId,
+    sellerName: seller.name,
+    subtotalCents: totalCents,
+    totalCents,
+    paidCents,
+    changeCents: paidCents - totalCents,
+    clientId: opts.clientId ?? null,
+    ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
+  });
+  const saleId = res.insertId;
+
+  await tx.insert(schema.saleItems).values(items.map((i) => ({ ...i, saleId })));
+  await tx.insert(schema.payments).values({
+    saleId,
+    method: payment.method,
+    amountCents: totalCents,
+    reference: payment.method === "mpesa" ? payment.reference : null,
+    phone: payment.method === "mpesa" ? payment.phone ?? null : null,
+    manual: payment.method === "mpesa" ? payment.manual : false,
+  });
+
+  for (const i of items) {
     await tx
-      .update(schema.shops)
-      .set({ nextReceiptNo: receiptNo + 1 })
-      .where(eq(schema.shops.id, seller.shopId));
-
-    const [res] = await tx.insert(schema.sales).values({
+      .insert(schema.stock)
+      .values({ shopId: seller.shopId, productId: i.productId, quantity: -i.quantity })
+      .onDuplicateKeyUpdate({ set: { quantity: sql`${schema.stock.quantity} - ${i.quantity}` } });
+  }
+  await tx.insert(schema.stockMovements).values(
+    items.map((i) => ({
       shopId: seller.shopId,
-      receiptNo,
-      staffId: seller.staffId,
-      sellerName: seller.name,
-      subtotalCents: totalCents,
-      totalCents,
-      paidCents: input.cashTenderedCents,
-      changeCents: input.cashTenderedCents - totalCents,
-    });
-    const saleId = res.insertId;
+      productId: i.productId,
+      change: -i.quantity,
+      reason: "sale" as const,
+      saleId,
+      byName: seller.name,
+    })),
+  );
 
-    await tx.insert(schema.saleItems).values(items.map((i) => ({ ...i, saleId })));
-    await tx.insert(schema.payments).values({ saleId, method: "cash", amountCents: totalCents });
+  return { saleId, receiptNo, totalCents, changeCents: paidCents - totalCents };
+}
 
+/** Prices and saves a sale paid in cash, or with an M-Pesa code typed by the cashier. */
+export async function createSale(
+  seller: Seller,
+  input: {
+    lines: { productId: number; quantity: number }[];
+    payment: Payment;
+    clientId?: string;
+    createdAt?: Date;
+    priceOverrides?: Map<number, number>;
+  },
+) {
+  return db.transaction(async (tx) => {
+    if (input.clientId) {
+      const [dupe] = await tx
+        .select()
+        .from(schema.sales)
+        .where(and(eq(schema.sales.shopId, seller.shopId), eq(schema.sales.clientId, input.clientId)));
+      if (dupe) {
+        return { saleId: dupe.id, receiptNo: dupe.receiptNo, totalCents: dupe.totalCents, changeCents: dupe.changeCents };
+      }
+    }
+    const { items } = await priceCart(seller.ownerId, input.lines, input.priceOverrides, tx);
+    return saveSaleTx(tx, seller, items, input.payment, { clientId: input.clientId, createdAt: input.createdAt });
+  });
+}
+
+/** Kept for older callers and tests. */
+export function createCashSale(
+  seller: Seller,
+  input: { lines: { productId: number; quantity: number }[]; cashTenderedCents: number },
+) {
+  return createSale(seller, { lines: input.lines, payment: { method: "cash", tenderedCents: input.cashTenderedCents } });
+}
+
+/** Voids a whole sale: marks it voided and puts the stock back. */
+export async function voidSale(shopId: number, saleId: number, byName: string, reason: string) {
+  return db.transaction(async (tx) => {
+    const [sale] = await tx
+      .select()
+      .from(schema.sales)
+      .where(and(eq(schema.sales.id, saleId), eq(schema.sales.shopId, shopId)))
+      .for("update");
+    if (!sale) throw new SaleError("Sale not found");
+    if (sale.status === "voided") throw new SaleError("This sale is already voided");
+    const items = await tx.select().from(schema.saleItems).where(eq(schema.saleItems.saleId, saleId));
+    await tx
+      .update(schema.sales)
+      .set({ status: "voided", voidedAt: new Date(), voidedBy: byName, voidReason: reason })
+      .where(eq(schema.sales.id, saleId));
     for (const i of items) {
       await tx
         .insert(schema.stock)
-        .values({ shopId: seller.shopId, productId: i.productId, quantity: -i.quantity })
-        .onDuplicateKeyUpdate({ set: { quantity: sql`${schema.stock.quantity} - ${i.quantity}` } });
+        .values({ shopId, productId: i.productId, quantity: i.quantity })
+        .onDuplicateKeyUpdate({ set: { quantity: sql`${schema.stock.quantity} + ${i.quantity}` } });
     }
-    await tx.insert(schema.stockMovements).values(
-      items.map((i) => ({
-        shopId: seller.shopId,
-        productId: i.productId,
-        change: -i.quantity,
-        reason: "sale" as const,
-        saleId,
-        byName: seller.name,
-      })),
-    );
-
-    return { saleId, receiptNo, totalCents, changeCents: input.cashTenderedCents - totalCents };
+    if (items.length) {
+      await tx.insert(schema.stockMovements).values(
+        items.map((i) => ({
+          shopId,
+          productId: i.productId,
+          change: i.quantity,
+          reason: "void" as const,
+          saleId,
+          note: reason,
+          byName,
+        })),
+      );
+    }
+    return sale;
   });
 }
 

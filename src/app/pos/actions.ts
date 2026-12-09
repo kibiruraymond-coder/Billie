@@ -1,12 +1,14 @@
 "use server";
 import bcrypt from "bcryptjs";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db, schema } from "@/db";
 import { getOwnedShop, getSeller, requireOwner } from "@/lib/auth";
 import { str, type FormState } from "@/lib/form";
 import { clearCookie, getTillSession, setStaffSession, setTillSession } from "@/lib/session";
-import { createCashSale, SaleError } from "@/lib/sales";
+import { createSale, SaleError, voidSale } from "@/lib/sales";
+import { checkMpesaPayment, startMpesaPayment, type MpesaStatus } from "@/lib/mpesa-payments";
+import { normaliseKenyanPhone } from "@/lib/phone";
 
 export async function setupTill(fd: FormData) {
   const owner = await requireOwner();
@@ -60,21 +62,126 @@ export type SaleResult =
   | { ok: true; saleId: number; receiptNo: number; totalCents: number; changeCents: number }
   | { ok: false; error: string };
 
-export async function completeCashSale(input: {
-  lines: { productId: number; quantity: number }[];
-  cashTenderedCents: number;
-}): Promise<SaleResult> {
-  const seller = await getSeller();
-  if (!seller) return { ok: false, error: "The till is locked. Enter your PIN again." };
+type Lines = { productId: number; quantity: number }[];
+
+async function run<T>(fn: () => Promise<T>): Promise<T | { ok: false; error: string }> {
   try {
-    const r = await createCashSale(seller, {
-      lines: input.lines,
-      cashTenderedCents: Math.round(Number(input.cashTenderedCents)),
-    });
-    return { ok: true, ...r };
+    return await fn();
   } catch (e) {
     if (e instanceof SaleError) return { ok: false, error: e.message };
     console.error(e);
-    return { ok: false, error: "The sale could not be saved. Check the connection and try again." };
+    return { ok: false, error: "Something went wrong. Check the connection and try again." };
   }
+}
+
+const LOCKED = { ok: false as const, error: "The till is locked. Enter your PIN again." };
+
+export async function completeCashSale(input: { lines: Lines; cashTenderedCents: number }): Promise<SaleResult> {
+  const seller = await getSeller();
+  if (!seller) return LOCKED;
+  return run(async () => ({
+    ok: true as const,
+    ...(await createSale(seller, {
+      lines: input.lines,
+      payment: { method: "cash", tenderedCents: Math.round(Number(input.cashTenderedCents)) },
+    })),
+  }));
+}
+
+/** The customer paid to the till/paybill themselves; the cashier types the M-Pesa code. */
+export async function completeManualMpesaSale(input: { lines: Lines; code: string }): Promise<SaleResult> {
+  const seller = await getSeller();
+  if (!seller) return LOCKED;
+  const code = input.code.trim().toUpperCase();
+  if (!/^[A-Z0-9]{10}$/.test(code)) return { ok: false, error: "An M-Pesa code has 10 letters and numbers, like TLK2AB3CDE" };
+  return run(async () => ({
+    ok: true as const,
+    ...(await createSale(seller, { lines: input.lines, payment: { method: "mpesa", reference: code, manual: true } })),
+  }));
+}
+
+export async function startMpesa(input: { lines: Lines; phone: string }) {
+  const seller = await getSeller();
+  if (!seller) return LOCKED;
+  const phone = normaliseKenyanPhone(input.phone);
+  if (!phone) return { ok: false as const, error: "Enter a Safaricom number like 0712 345 678" };
+  return run(async () => ({ ok: true as const, ...(await startMpesaPayment(seller, input.lines, phone)) }));
+}
+
+export async function checkMpesa(requestId: number): Promise<MpesaStatus> {
+  const seller = await getSeller();
+  if (!seller) return { status: "failed", message: LOCKED.error };
+  return checkMpesaPayment(seller, requestId);
+}
+
+/** Voids a sale from the till. Needs the owner, or a manager's PIN. */
+export async function voidFromTill(input: { saleId: number; reason: string; managerPin?: string }) {
+  const seller = await getSeller();
+  if (!seller) return LOCKED;
+  const reason = input.reason.trim();
+  if (reason.length < 3) return { ok: false as const, error: "Say why the sale is being voided" };
+
+  let approver = seller.role === "owner" || seller.role === "manager" ? seller.name : null;
+  if (!approver) {
+    const managers = await db
+      .select()
+      .from(schema.staff)
+      .where(and(eq(schema.staff.shopId, seller.shopId), eq(schema.staff.role, "manager"), eq(schema.staff.active, true)));
+    for (const m of managers) {
+      if (input.managerPin && (await bcrypt.compare(input.managerPin, m.pinHash))) approver = m.name;
+    }
+    if (!approver) return { ok: false as const, error: "A manager's PIN is needed to void a sale" };
+  }
+  return run(async () => {
+    await voidSale(seller.shopId, input.saleId, approver!, `${reason} (asked by ${seller.name})`);
+    return { ok: true as const };
+  });
+}
+
+/** Sales made while the till was offline, sent when the connection comes back. */
+export async function syncOfflineSales(
+  sales: { clientId: string; createdAt: string; lines: (Lines[number] & { unitPriceCents: number })[]; payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string } }[],
+) {
+  const seller = await getSeller();
+  if (!seller) return { ok: false as const, error: LOCKED.error, synced: [] as string[] };
+  const synced: string[] = [];
+  const failed: { clientId: string; error: string }[] = [];
+  for (const s of sales.slice(0, 200)) {
+    const createdAt = new Date(s.createdAt);
+    const result = await run(async () => {
+      await createSale(seller, {
+        lines: s.lines,
+        clientId: String(s.clientId).slice(0, 64),
+        createdAt: Number.isNaN(createdAt.getTime()) || createdAt > new Date() ? undefined : createdAt,
+        priceOverrides: new Map(s.lines.map((l) => [l.productId, Math.round(Number(l.unitPriceCents))])),
+        payment:
+          s.payment.method === "cash"
+            ? { method: "cash", tenderedCents: Math.round(Number(s.payment.tenderedCents)) }
+            : { method: "mpesa", reference: String(s.payment.code).toUpperCase().slice(0, 20), manual: true },
+      });
+      return { ok: true as const };
+    });
+    if (result.ok) synced.push(s.clientId);
+    else failed.push({ clientId: s.clientId, error: result.error });
+  }
+  return { ok: true as const, synced, failed };
+}
+
+export async function recentSales() {
+  const seller = await getSeller();
+  if (!seller) return [];
+  const rows = await db
+    .select({
+      id: schema.sales.id,
+      receiptNo: schema.sales.receiptNo,
+      totalCents: schema.sales.totalCents,
+      sellerName: schema.sales.sellerName,
+      status: schema.sales.status,
+      createdAt: schema.sales.createdAt,
+    })
+    .from(schema.sales)
+    .where(eq(schema.sales.shopId, seller.shopId))
+    .orderBy(desc(schema.sales.id))
+    .limit(15);
+  return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
 }

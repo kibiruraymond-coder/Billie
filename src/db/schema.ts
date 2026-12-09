@@ -2,6 +2,7 @@ import {
   mysqlTable,
   int,
   varchar,
+  text,
   boolean,
   timestamp,
   decimal,
@@ -39,6 +40,15 @@ export const shops = mysqlTable(
     kraPin: varchar("kra_pin", { length: 20 }),
     receiptFooter: varchar("receipt_footer", { length: 255 }),
     nextReceiptNo: int("next_receipt_no").notNull().default(1),
+    // M-Pesa (Daraja) settings. Secrets are stored encrypted (see src/lib/crypto.ts).
+    mpesaEnabled: boolean("mpesa_enabled").notNull().default(false),
+    mpesaEnv: mysqlEnum("mpesa_env", ["sandbox", "production"]).notNull().default("sandbox"),
+    mpesaType: mysqlEnum("mpesa_type", ["paybill", "till"]).notNull().default("till"),
+    mpesaShortcode: varchar("mpesa_shortcode", { length: 20 }),
+    mpesaTillNumber: varchar("mpesa_till_number", { length: 20 }),
+    mpesaConsumerKeyEnc: text("mpesa_consumer_key_enc"),
+    mpesaConsumerSecretEnc: text("mpesa_consumer_secret_enc"),
+    mpesaPasskeyEnc: text("mpesa_passkey_enc"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("shops_owner_idx").on(t.ownerId)],
@@ -134,10 +144,16 @@ export const sales = mysqlTable(
     paidCents: int("paid_cents").notNull(),
     changeCents: int("change_cents").notNull().default(0),
     status: mysqlEnum("status", ["completed", "voided"]).notNull().default("completed"),
+    voidedAt: timestamp("voided_at"),
+    voidedBy: varchar("voided_by", { length: 120 }),
+    voidReason: varchar("void_reason", { length: 255 }),
+    // Set when a sale was made offline and synced later; stops double-saving.
+    clientId: varchar("client_id", { length: 64 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [
     uniqueIndex("sales_shop_receipt_uq").on(t.shopId, t.receiptNo),
+    uniqueIndex("sales_shop_client_uq").on(t.shopId, t.clientId),
     index("sales_shop_created_idx").on(t.shopId, t.createdAt),
   ],
 );
@@ -166,7 +182,33 @@ export const payments = mysqlTable(
     method: mysqlEnum("method", ["cash", "mpesa"]).notNull(),
     amountCents: int("amount_cents").notNull(),
     reference: varchar("reference", { length: 64 }),
+    phone: varchar("phone", { length: 20 }),
+    // true when the cashier typed an M-Pesa code instead of using the phone prompt
+    manual: boolean("manual").notNull().default(false),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("payments_sale_idx").on(t.saleId)],
+);
+
+export const mpesaRequests = mysqlTable(
+  "mpesa_requests",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    shopId: int("shop_id").notNull(),
+    checkoutRequestId: varchar("checkout_request_id", { length: 80 }).notNull(),
+    merchantRequestId: varchar("merchant_request_id", { length: 80 }),
+    phone: varchar("phone", { length: 20 }).notNull(),
+    amountCents: int("amount_cents").notNull(),
+    status: mysqlEnum("status", ["pending", "paid", "failed"]).notNull().default("pending"),
+    resultCode: varchar("result_code", { length: 16 }),
+    resultDesc: varchar("result_desc", { length: 255 }),
+    receiptNumber: varchar("receipt_number", { length: 32 }),
+    // What was being sold, so the sale can be saved when the payment confirms.
+    cartJson: text("cart_json").notNull(),
+    sellerJson: text("seller_json").notNull(),
+    saleId: int("sale_id"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => [uniqueIndex("mpesa_checkout_uq").on(t.checkoutRequestId), index("mpesa_shop_idx").on(t.shopId)],
 );

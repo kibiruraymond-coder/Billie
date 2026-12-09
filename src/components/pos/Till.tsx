@@ -1,10 +1,14 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState, useTransition } from "react";
-import { completeCashSale, lockTill, type SaleResult } from "@/app/pos/actions";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lockTill, syncOfflineSales } from "@/app/pos/actions";
 import { addToCart, cartTotal, setQuantity, type CartLine } from "@/lib/cart";
-import { formatKes, lineTotal, toCents } from "@/lib/money";
+import { formatKes, lineTotal } from "@/lib/money";
+import { parkFailed, readQueue, removeFromQueue } from "@/lib/offline-queue";
+import { PayDialog, type Done } from "./PayDialog";
+import { RecentSales } from "./RecentSales";
+import { DoneDialog } from "./DoneDialog";
 
 type Product = {
   id: number;
@@ -20,17 +24,58 @@ export function Till({
   shopName,
   seller,
   products,
+  mpesaEnabled,
+  receiptHeader,
 }: {
   shopName: string;
   seller: { name: string; role: string };
   products: Product[];
+  mpesaEnabled: boolean;
+  receiptHeader: { name: string; location: string | null; phone: string | null; kraPin: string | null; footer: string | null };
 }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
-  const [done, setDone] = useState<Extract<SaleResult, { ok: true }> | null>(null);
+  const [done, setDone] = useState<Done | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [lastCart, setLastCart] = useState<CartLine[]>([]);
+  const [showRecent, setShowRecent] = useState(false);
+  const [queued, setQueued] = useState(0);
+  const [online, setOnline] = useState(true);
+
+  // Send sales made offline as soon as the connection is back.
+  const sync = useCallback(async () => {
+    const q = readQueue();
+    setQueued(q.length);
+    if (!q.length || !navigator.onLine) return;
+    try {
+      const r = await syncOfflineSales(
+        q.map((s) => ({ clientId: s.clientId, createdAt: s.createdAt, lines: s.lines, payment: s.payment })),
+      );
+      if (r.ok) {
+        removeFromQueue(r.synced);
+        if (r.failed?.length) parkFailed(r.failed.map((f) => f.clientId));
+        if (r.failed?.length) setFlash(`${r.failed.length} offline sale(s) could not be saved: ${r.failed[0].error}`);
+      }
+    } catch {
+      // still offline
+    }
+    setQueued(readQueue().length);
+  }, []);
+
+  useEffect(() => {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const update = () => { setOnline(navigator.onLine); if (navigator.onLine) sync(); };
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    const t = setInterval(sync, 30_000);
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); clearInterval(t); };
+  }, [sync]);
   const searchRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
@@ -68,11 +113,17 @@ export function Till({
     else setFlash(`No product with barcode or name "${code}"`);
   }
 
+  function finish(d: Done) {
+    setLastCart(cart);
+    setDone(d);
+    if (d.offline) setQueued(readQueue().length);
+  }
+
   function newSale() {
     setCart([]);
     setDone(null);
     setPaying(false);
-    router.refresh(); // pick up new stock levels
+    if (navigator.onLine) router.refresh(); // pick up new stock levels
     setTimeout(() => searchRef.current?.focus(), 0);
   }
 
@@ -81,7 +132,10 @@ export function Till({
       <header className="no-print flex items-center gap-3 bg-teal-800 px-4 py-2 text-white">
         <span className="text-lg font-bold">Billie</span>
         <span className="hidden text-sm text-teal-100 sm:inline">{shopName}</span>
+        {!online && <span className="rounded bg-amber-500 px-2 py-0.5 text-xs font-semibold text-black">Offline</span>}
+        {queued > 0 && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">{queued} sale{queued > 1 ? "s" : ""} waiting to sync</span>}
         <span className="ml-auto text-sm">Selling: <b>{seller.name}</b></span>
+        <button type="button" onClick={() => setShowRecent(true)} className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600">Recent</button>
         {seller.role === "owner" && (
           <Link href="/dashboard" className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600">Dashboard</Link>
         )}
@@ -202,111 +256,13 @@ export function Till({
         <PayDialog
           totalCents={total}
           cart={cart}
+          mpesaEnabled={mpesaEnabled}
           onCancel={() => { setPaying(false); searchRef.current?.focus(); }}
-          onDone={setDone}
+          onDone={finish}
         />
       )}
-      {done && <DoneDialog result={done} onNext={newSale} />}
-    </div>
-  );
-}
-
-function PayDialog({
-  totalCents,
-  cart,
-  onCancel,
-  onDone,
-}: {
-  totalCents: number;
-  cart: CartLine[];
-  onCancel: () => void;
-  onDone: (r: Extract<SaleResult, { ok: true }>) => void;
-}) {
-  const [given, setGiven] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-  const givenCents = given ? toCents(given) : totalCents;
-  const change = givenCents - totalCents;
-  const quick = [...new Set([totalCents, ...[50, 100, 200, 500, 1000, 2000].map((n) => n * 100).filter((n) => n > totalCents)])].slice(0, 4);
-
-  function pay() {
-    setError(null);
-    start(async () => {
-      const r = await completeCashSale({
-        lines: cart.map((l) => ({ productId: l.productId, quantity: l.quantity })),
-        cashTenderedCents: givenCents,
-      });
-      if (r.ok) onDone(r);
-      else setError(r.error);
-    });
-  }
-
-  return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Take payment">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-lg font-semibold">Cash payment</h2>
-          <span className="text-2xl font-bold">{formatKes(totalCents)}</span>
-        </div>
-        <label className="label mt-4" htmlFor="given">Cash received (KES)</label>
-        <input
-          id="given"
-          autoFocus
-          className="input text-2xl"
-          inputMode="decimal"
-          value={given}
-          placeholder={(totalCents / 100).toString()}
-          onChange={(e) => setGiven(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && change >= 0 && !pending) pay();
-            if (e.key === "Escape") onCancel();
-          }}
-        />
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          {quick.map((c) => (
-            <button key={c} type="button" className="btn-secondary px-1" onClick={() => setGiven((c / 100).toString())}>
-              {c === totalCents ? "Exact" : (c / 100).toLocaleString("en-KE")}
-            </button>
-          ))}
-        </div>
-        <div className={`mt-4 rounded-lg p-3 text-center ${change >= 0 ? "bg-teal-50" : "bg-red-50"}`}>
-          {change >= 0 ? (
-            <>
-              <div className="text-sm text-slate-600">Change to give</div>
-              <div className="text-3xl font-bold text-teal-800">{formatKes(change)}</div>
-            </>
-          ) : (
-            <div className="font-semibold text-red-700">{formatKes(-change)} short</div>
-          )}
-        </div>
-        {error && <p className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p>}
-        <p className="mt-3 text-center text-xs text-slate-500">M-Pesa payments are coming in the next update.</p>
-        <div className="mt-4 grid grid-cols-3 gap-2">
-          <button type="button" className="btn-secondary" onClick={onCancel} disabled={pending}>Back</button>
-          <button type="button" className="btn-primary col-span-2 py-3 text-lg" onClick={pay} disabled={change < 0 || pending}>
-            {pending ? "Saving…" : "Complete sale"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DoneDialog({ result, onNext }: { result: Extract<SaleResult, { ok: true }>; onNext: () => void }) {
-  return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Sale complete">
-      <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-xl">
-        <div className="text-sm text-slate-500">Receipt #{result.receiptNo}</div>
-        <div className="mt-2 text-lg font-semibold">Sale complete</div>
-        <div className="mt-4 text-sm text-slate-600">Change</div>
-        <div className="text-4xl font-bold text-teal-800">{formatKes(result.changeCents)}</div>
-        <div className="mt-6 grid grid-cols-2 gap-2">
-          <a className="btn-secondary py-3" href={`/pos/receipt/${result.saleId}?print=1`} target="_blank" rel="noopener">
-            Print receipt
-          </a>
-          <button type="button" className="btn-primary py-3" autoFocus onClick={onNext}>New sale</button>
-        </div>
-      </div>
+      {done && <DoneDialog result={done} cart={lastCart} seller={seller.name} header={receiptHeader} onNext={newSale} />}
+      {showRecent && <RecentSales canVoid={seller.role !== "cashier"} onClose={() => { setShowRecent(false); router.refresh(); }} />}
     </div>
   );
 }
