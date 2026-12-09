@@ -49,6 +49,17 @@ export const shops = mysqlTable(
     mpesaConsumerKeyEnc: text("mpesa_consumer_key_enc"),
     mpesaConsumerSecretEnc: text("mpesa_consumer_secret_enc"),
     mpesaPasskeyEnc: text("mpesa_passkey_enc"),
+    // KRA eTIMS (OSCU) settings
+    etimsEnabled: boolean("etims_enabled").notNull().default(false),
+    etimsEnv: mysqlEnum("etims_env", ["sandbox", "production"]).notNull().default("sandbox"),
+    etimsBranchId: varchar("etims_branch_id", { length: 2 }).notNull().default("00"),
+    etimsDeviceSerial: varchar("etims_device_serial", { length: 100 }),
+    etimsCmcKeyEnc: text("etims_cmc_key_enc"),
+    etimsSdcId: varchar("etims_sdc_id", { length: 40 }),
+    etimsMrcNo: varchar("etims_mrc_no", { length: 40 }),
+    etimsDefaultItemClass: varchar("etims_default_item_class", { length: 10 }),
+    // eTIMS invoice numbers run in one sequence per branch, for sales and credit notes.
+    etimsNextInvoiceNo: int("etims_next_invoice_no").notNull().default(1),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("shops_owner_idx").on(t.ownerId)],
@@ -92,6 +103,8 @@ export const products = mysqlTable(
     costCents: int("cost_cents").notNull().default(0),
     // Tax type used for KRA eTIMS later: vat16 = standard VAT, zero = zero-rated, exempt.
     taxType: mysqlEnum("tax_type", ["vat16", "zero", "exempt"]).notNull().default("vat16"),
+    // KRA item classification code (10 digits); falls back to the shop's default.
+    kraItemClass: varchar("kra_item_class", { length: 10 }),
     active: boolean("active").notNull().default(true),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
@@ -147,6 +160,19 @@ export const sales = mysqlTable(
     voidedAt: timestamp("voided_at"),
     voidedBy: varchar("voided_by", { length: 120 }),
     voidReason: varchar("void_reason", { length: 255 }),
+    // KRA eTIMS: "none" when the shop doesn't use eTIMS.
+    etimsStatus: mysqlEnum("etims_status", ["none", "pending", "sent", "failed"]).notNull().default("none"),
+    etimsInvoiceNo: int("etims_invoice_no"),
+    etimsCreditInvoiceNo: int("etims_credit_invoice_no"),
+    etimsReceiptNo: int("etims_receipt_no"),
+    etimsTotalReceiptNo: int("etims_total_receipt_no"),
+    etimsInternalData: varchar("etims_internal_data", { length: 100 }),
+    etimsSignature: varchar("etims_signature", { length: 100 }),
+    etimsSdcTime: varchar("etims_sdc_time", { length: 20 }),
+    etimsError: varchar("etims_error", { length: 255 }),
+    etimsAttempts: int("etims_attempts").notNull().default(0),
+    // Credit note sent to KRA when a sale is voided
+    etimsVoidStatus: mysqlEnum("etims_void_status", ["none", "pending", "sent", "failed"]).notNull().default("none"),
     // Set when a sale was made offline and synced later; stops double-saving.
     clientId: varchar("client_id", { length: 64 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -211,4 +237,15 @@ export const mpesaRequests = mysqlTable(
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
   },
   (t) => [uniqueIndex("mpesa_checkout_uq").on(t.checkoutRequestId), index("mpesa_shop_idx").on(t.shopId)],
+);
+
+/** Products registered with KRA eTIMS, per shop (each shop is a KRA branch). */
+export const etimsItems = mysqlTable(
+  "etims_items",
+  {
+    shopId: int("shop_id").notNull(),
+    productId: int("product_id").notNull(),
+    itemCode: varchar("item_code", { length: 20 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.shopId, t.productId] })],
 );

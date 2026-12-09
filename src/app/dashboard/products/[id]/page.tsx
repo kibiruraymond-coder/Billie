@@ -34,6 +34,7 @@ export default async function EditProduct({ params }: PageProps<"/dashboard/prod
             price: (pr.priceCents / 100).toString(),
             cost: (pr.costCents / 100).toString(),
             taxType: pr.taxType,
+            kraItemClass: pr.kraItemClass,
           }}
         />
         <label className="flex items-center gap-2 text-sm">

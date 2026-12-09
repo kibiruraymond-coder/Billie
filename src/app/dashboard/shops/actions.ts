@@ -7,6 +7,7 @@ import { requireOwner } from "@/lib/auth";
 import { setCurrentShop } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { encrypt } from "@/lib/crypto";
+import { initEtimsDevice } from "@/lib/etims-sync";
 
 function fields(fd: FormData) {
   return {
@@ -79,4 +80,45 @@ export async function updateMpesa(_: FormState, fd: FormData): Promise<FormState
     .where(eq(schema.shops.id, id));
   revalidatePath(`/dashboard/shops/${id}`);
   return { ok: enabled ? "M-Pesa settings saved. Cashiers can now send payment prompts." : "M-Pesa prompts are turned off for this shop." };
+}
+
+export async function updateEtims(_: FormState, fd: FormData): Promise<FormState> {
+  const owner = await requireOwner();
+  const id = Number(fd.get("id"));
+  const [shop] = await db.select().from(schema.shops).where(and(eq(schema.shops.id, id), eq(schema.shops.ownerId, owner.id)));
+  if (!shop) return { error: "Shop not found" };
+  const enabled = fd.get("etimsEnabled") === "on";
+  const env = str(fd, "etimsEnv") === "production" ? "production" : "sandbox";
+  const branchId = str(fd, "etimsBranchId") || "00";
+  const serial = str(fd, "etimsDeviceSerial");
+  const itemClass = str(fd, "etimsDefaultItemClass");
+  if (!/^\d{2}$/.test(branchId)) return { error: "The branch ID is 2 digits, usually 00" };
+  if (itemClass && !/^\d{10}$/.test(itemClass)) return { error: "The KRA item class code has 10 digits" };
+  if (enabled && !shop.kraPin) return { error: "Save the shop's KRA PIN above first" };
+  if (enabled && !serial) return { error: "Enter the device serial number from your eTIMS registration" };
+
+  const changedDevice = serial !== shop.etimsDeviceSerial || env !== shop.etimsEnv || branchId !== shop.etimsBranchId;
+  await db
+    .update(schema.shops)
+    .set({
+      etimsEnabled: enabled,
+      etimsEnv: env,
+      etimsBranchId: branchId,
+      etimsDeviceSerial: serial || null,
+      etimsDefaultItemClass: itemClass || null,
+      ...(changedDevice ? { etimsCmcKeyEnc: null, etimsSdcId: null, etimsMrcNo: null } : {}),
+    })
+    .where(eq(schema.shops.id, id));
+  revalidatePath(`/dashboard/shops/${id}`);
+
+  if (!enabled) return { ok: "eTIMS is turned off for this shop." };
+  const [fresh] = await db.select().from(schema.shops).where(eq(schema.shops.id, id));
+  if (fresh.etimsCmcKeyEnc) return { ok: "eTIMS settings saved." };
+  try {
+    await initEtimsDevice(fresh);
+    revalidatePath(`/dashboard/shops/${id}`);
+    return { ok: "Connected to KRA eTIMS. New sales will be sent to KRA automatically." };
+  } catch (e) {
+    return { error: `Saved, but connecting to KRA failed: ${(e as Error).message}` };
+  }
 }

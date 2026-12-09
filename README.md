@@ -14,6 +14,10 @@ Billie is an online point-of-sale system for shops and supermarkets in Kenya. Ca
 - M-Pesa: the cashier types the customer's number and a PIN prompt pops up on their phone (Daraja STK push). The sale saves itself when Safaricom confirms. If the prompt fails, the cashier can type the M-Pesa code from a payment the customer made to the till themselves.
 - Voids: cashiers need a manager's PIN; the stock goes back.
 - Offline selling: the till page opens without internet, cash and M-Pesa-code sales are kept on the device, and they sync when the connection returns.
+- KRA eTIMS (OSCU): each shop connects with its KRA PIN, branch ID and device serial. Every sale is sent to KRA after it completes, products are registered with KRA the first time they sell, voids become credit notes, and receipts carry the KRA signature and QR code. Anything that fails to send is retried automatically.
+- Sales export: download any period as a spreadsheet (one row per item sold) from the Sales page.
+
+Not built yet: SMS receipts (needs an SMS provider account), card payments, and partial refunds.
 
 ## Tech
 
@@ -50,6 +54,14 @@ Next.js 16 (App Router, server actions), TypeScript, Tailwind CSS 4, Drizzle ORM
 1. On the Safaricom developer portal, create an app with M-Pesa Express. Test with the sandbox short code 174379 first.
 2. In Billie, open Shops, then the shop's Settings, and fill in the M-Pesa section: account type (till or paybill), short code, till number, consumer key, consumer secret and passkey.
 3. When going live, give Safaricom the callback URL shown on that page, then switch Mode to Live.
+
+## KRA eTIMS set-up for a shop
+
+1. Register the shop's branch for OSCU on the KRA eTIMS portal and note the device serial number. Billie must also be approved by KRA as a third-party integrator before shops can use it live.
+2. In Billie, add the shop's KRA PIN under Shops, Settings, then fill in the eTIMS section: mode, branch ID (usually 00), device serial and a default KRA item class code. Products can override the item class code.
+3. Press Save and connect. Billie fetches the device key from KRA and from then on sends every sale.
+
+Billie was built against KRA's OSCU specification v2.0 and tested against a mock KRA server; the first run against the KRA sandbox may show field details to adjust.
 
 ## Checks
 

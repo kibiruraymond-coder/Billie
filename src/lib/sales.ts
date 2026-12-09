@@ -80,12 +80,19 @@ export async function saveSaleTx(
   if (paidCents < totalCents) throw new SaleError("Cash given is less than the total");
 
   const [shop] = await tx
-    .select({ next: schema.shops.nextReceiptNo })
+    .select({
+      next: schema.shops.nextReceiptNo,
+      etims: schema.shops.etimsEnabled,
+      etimsNext: schema.shops.etimsNextInvoiceNo,
+    })
     .from(schema.shops)
     .where(eq(schema.shops.id, seller.shopId))
     .for("update");
   const receiptNo = shop.next;
-  await tx.update(schema.shops).set({ nextReceiptNo: receiptNo + 1 }).where(eq(schema.shops.id, seller.shopId));
+  await tx
+    .update(schema.shops)
+    .set({ nextReceiptNo: receiptNo + 1, ...(shop.etims ? { etimsNextInvoiceNo: shop.etimsNext + 1 } : {}) })
+    .where(eq(schema.shops.id, seller.shopId));
 
   const [res] = await tx.insert(schema.sales).values({
     shopId: seller.shopId,
@@ -97,6 +104,7 @@ export async function saveSaleTx(
     paidCents,
     changeCents: paidCents - totalCents,
     clientId: opts.clientId ?? null,
+    ...(shop.etims ? { etimsStatus: "pending" as const, etimsInvoiceNo: shop.etimsNext } : {}),
     ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
   });
   const saleId = res.insertId;
@@ -176,9 +184,21 @@ export async function voidSale(shopId: number, saleId: number, byName: string, r
     if (!sale) throw new SaleError("Sale not found");
     if (sale.status === "voided") throw new SaleError("This sale is already voided");
     const items = await tx.select().from(schema.saleItems).where(eq(schema.saleItems.saleId, saleId));
+
+    // A sale already reported to KRA needs a credit note, with its own invoice number.
+    let credit = {};
+    if (sale.etimsStatus !== "none") {
+      const [shop] = await tx
+        .select({ next: schema.shops.etimsNextInvoiceNo })
+        .from(schema.shops)
+        .where(eq(schema.shops.id, shopId))
+        .for("update");
+      await tx.update(schema.shops).set({ etimsNextInvoiceNo: shop.next + 1 }).where(eq(schema.shops.id, shopId));
+      credit = { etimsVoidStatus: "pending" as const, etimsCreditInvoiceNo: shop.next };
+    }
     await tx
       .update(schema.sales)
-      .set({ status: "voided", voidedAt: new Date(), voidedBy: byName, voidReason: reason })
+      .set({ status: "voided", voidedAt: new Date(), voidedBy: byName, voidReason: reason, ...credit })
       .where(eq(schema.sales.id, saleId));
     for (const i of items) {
       await tx

@@ -6,6 +6,7 @@ type P = {
   price?: string;
   cost?: string;
   taxType?: string;
+  kraItemClass?: string | null;
 };
 
 export function ProductFields({ p = {}, withStock = false }: { p?: P; withStock?: boolean }) {
@@ -47,6 +48,10 @@ export function ProductFields({ p = {}, withStock = false }: { p?: P; withStock?
           <option value="zero">Zero-rated</option>
           <option value="exempt">Exempt</option>
         </select>
+      </div>
+      <div className="sm:col-span-2">
+        <label className="label" htmlFor="kraItemClass">KRA item class code (for eTIMS, optional)</label>
+        <input className="input" id="kraItemClass" name="kraItemClass" inputMode="numeric" maxLength={10} defaultValue={p.kraItemClass ?? ""} placeholder="Leave blank to use the shop's default" />
       </div>
       {withStock && (
         <>

@@ -2,6 +2,8 @@
 import bcrypt from "bcryptjs";
 import { and, desc, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { retryEtims, submitCreditNoteToEtims, submitSaleToEtims } from "@/lib/etims-sync";
 import { db, schema } from "@/db";
 import { getOwnedShop, getSeller, requireOwner } from "@/lib/auth";
 import { str, type FormState } from "@/lib/form";
@@ -58,6 +60,14 @@ export async function lockTill() {
   redirect("/pos");
 }
 
+/** Sends the sale to KRA after the till has its answer, then catches up on anything waiting. */
+function reportToKra(saleId: number, shopId: number) {
+  after(async () => {
+    await submitSaleToEtims(saleId);
+    await retryEtims(shopId, 5);
+  });
+}
+
 export type SaleResult =
   | { ok: true; saleId: number; receiptNo: number; totalCents: number; changeCents: number }
   | { ok: false; error: string };
@@ -79,13 +89,14 @@ const LOCKED = { ok: false as const, error: "The till is locked. Enter your PIN 
 export async function completeCashSale(input: { lines: Lines; cashTenderedCents: number }): Promise<SaleResult> {
   const seller = await getSeller();
   if (!seller) return LOCKED;
-  return run(async () => ({
-    ok: true as const,
-    ...(await createSale(seller, {
+  return run(async () => {
+    const r = await createSale(seller, {
       lines: input.lines,
       payment: { method: "cash", tenderedCents: Math.round(Number(input.cashTenderedCents)) },
-    })),
-  }));
+    });
+    reportToKra(r.saleId, seller.shopId);
+    return { ok: true as const, ...r };
+  });
 }
 
 /** The customer paid to the till/paybill themselves; the cashier types the M-Pesa code. */
@@ -94,10 +105,11 @@ export async function completeManualMpesaSale(input: { lines: Lines; code: strin
   if (!seller) return LOCKED;
   const code = input.code.trim().toUpperCase();
   if (!/^[A-Z0-9]{10}$/.test(code)) return { ok: false, error: "An M-Pesa code has 10 letters and numbers, like TLK2AB3CDE" };
-  return run(async () => ({
-    ok: true as const,
-    ...(await createSale(seller, { lines: input.lines, payment: { method: "mpesa", reference: code, manual: true } })),
-  }));
+  return run(async () => {
+    const r = await createSale(seller, { lines: input.lines, payment: { method: "mpesa", reference: code, manual: true } });
+    reportToKra(r.saleId, seller.shopId);
+    return { ok: true as const, ...r };
+  });
 }
 
 export async function startMpesa(input: { lines: Lines; phone: string }) {
@@ -111,7 +123,9 @@ export async function startMpesa(input: { lines: Lines; phone: string }) {
 export async function checkMpesa(requestId: number): Promise<MpesaStatus> {
   const seller = await getSeller();
   if (!seller) return { status: "failed", message: LOCKED.error };
-  return checkMpesaPayment(seller, requestId);
+  const r = await checkMpesaPayment(seller, requestId);
+  if (r.status === "paid") reportToKra(r.saleId, seller.shopId);
+  return r;
 }
 
 /** Voids a sale from the till. Needs the owner, or a manager's PIN. */
@@ -134,6 +148,7 @@ export async function voidFromTill(input: { saleId: number; reason: string; mana
   }
   return run(async () => {
     await voidSale(seller.shopId, input.saleId, approver!, `${reason} (asked by ${seller.name})`);
+    after(() => submitCreditNoteToEtims(input.saleId));
     return { ok: true as const };
   });
 }
@@ -164,6 +179,7 @@ export async function syncOfflineSales(
     if (result.ok) synced.push(s.clientId);
     else failed.push({ clientId: s.clientId, error: result.error });
   }
+  if (synced.length) after(() => retryEtims(seller.shopId, 50));
   return { ok: true as const, synced, failed };
 }
 

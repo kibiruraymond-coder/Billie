@@ -5,6 +5,8 @@ import { getOwner, getSeller } from "@/lib/auth";
 import { formatKes } from "@/lib/money";
 import { formatShopTime } from "@/lib/time";
 import { PrintOnLoad } from "@/components/pos/PrintOnLoad";
+import QRCode from "qrcode";
+import { receiptQrUrl } from "@/lib/etims";
 
 export default async function ReceiptPage({ params, searchParams }: PageProps<"/pos/receipt/[id]">) {
   const id = Number((await params).id);
@@ -22,6 +24,18 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
     db.select().from(schema.saleItems).where(eq(schema.saleItems.saleId, id)),
     db.select().from(schema.payments).where(eq(schema.payments.saleId, id)),
   ]);
+
+  const vatCents = items
+    .filter((i) => i.taxType === "vat16")
+    .reduce((s, i) => s + Math.round((i.lineTotalCents * 16) / 116), 0);
+  const kra =
+    sale.etimsStatus === "sent" && shop.kraPin && sale.etimsSignature
+      ? await QRCode.toString(receiptQrUrl(shop.etimsEnv, shop.kraPin, shop.etimsBranchId, sale.etimsSignature), {
+          type: "svg",
+          margin: 0,
+          width: 120,
+        })
+      : null;
 
   return (
     <main className="mx-auto w-[80mm] bg-white p-3 font-mono text-[12px] leading-tight text-black">
@@ -56,6 +70,28 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
       ))}
       {sale.changeCents > 0 && (
         <div className="flex justify-between"><span>Change</span><span>{formatKes(sale.changeCents).replace("KES ", "")}</span></div>
+      )}
+      {vatCents > 0 && (
+        <div className="flex justify-between text-[11px]"><span>Includes VAT 16%</span><span>{formatKes(vatCents).replace("KES ", "")}</span></div>
+      )}
+      {sale.etimsStatus !== "none" && (
+        <>
+          <div className="my-2 border-t border-dashed border-black" />
+          <div className="text-center font-bold">KRA eTIMS</div>
+          {sale.etimsStatus === "sent" ? (
+            <div className="text-[11px]">
+              {shop.etimsSdcId && <div>SCU ID: {shop.etimsSdcId}</div>}
+              {shop.etimsMrcNo && <div>MRC: {shop.etimsMrcNo}</div>}
+              <div>Invoice: {sale.etimsInvoiceNo} · Receipt: {sale.etimsReceiptNo}/{sale.etimsTotalReceiptNo}</div>
+              {sale.etimsInternalData && <div className="break-all">Internal data: {sale.etimsInternalData}</div>}
+              {sale.etimsSignature && <div className="break-all">Signature: {sale.etimsSignature}</div>}
+              {sale.etimsSdcTime && <div>SCU time: {sale.etimsSdcTime}</div>}
+              {kra && <div className="mx-auto mt-2 w-[30mm]" dangerouslySetInnerHTML={{ __html: kra }} />}
+            </div>
+          ) : (
+            <div className="text-center text-[11px]">Invoice {sale.etimsInvoiceNo} is being sent to KRA</div>
+          )}
+        </>
       )}
       <div className="my-2 border-t border-dashed border-black" />
       <div className="text-center">{shop.receiptFooter || "Thank you for shopping with us!"}</div>

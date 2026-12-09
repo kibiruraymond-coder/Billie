@@ -18,6 +18,7 @@ const productSchema = z.object({
   priceCents: z.number().int("Enter a valid price").positive("Price must be more than 0"),
   costCents: z.number().int("Enter a valid cost").min(0),
   taxType: z.enum(["vat16", "zero", "exempt"]),
+  kraItemClass: z.string().regex(/^\d{10}$/, "The KRA item class code has 10 digits").optional(),
 });
 
 function readProduct(fd: FormData) {
@@ -29,6 +30,7 @@ function readProduct(fd: FormData) {
     priceCents: toCents(str(fd, "price")),
     costCents: str(fd, "cost") ? toCents(str(fd, "cost")) : 0,
     taxType: str(fd, "taxType") || "vat16",
+    kraItemClass: str(fd, "kraItemClass") || undefined,
   });
 }
 
@@ -67,6 +69,7 @@ export async function createProduct(_: FormState, fd: FormData): Promise<FormSta
     priceCents: d.priceCents,
     costCents: d.costCents,
     taxType: d.taxType,
+    kraItemClass: d.kraItemClass ?? null,
   });
 
   const opening = Number(str(fd, "openingStock") || 0);
@@ -105,6 +108,7 @@ export async function updateProduct(_: FormState, fd: FormData): Promise<FormSta
       priceCents: d.priceCents,
       costCents: d.costCents,
       taxType: d.taxType,
+      kraItemClass: d.kraItemClass ?? null,
       active: fd.get("active") === "on",
     })
     .where(and(eq(schema.products.id, id), eq(schema.products.ownerId, owner.id)));

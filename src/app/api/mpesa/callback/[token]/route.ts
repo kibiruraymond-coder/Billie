@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { callbackToken, settleMpesa } from "@/lib/mpesa-payments";
+import { submitSaleToEtims } from "@/lib/etims-sync";
 import { parseCallback, type StkCallback } from "@/lib/mpesa";
 
 // Safaricom posts the result of every M-Pesa prompt here.
@@ -9,7 +11,11 @@ export async function POST(req: Request, ctx: RouteContext<"/api/mpesa/callback/
   const r = body && parseCallback(body);
   if (r) {
     try {
-      await settleMpesa(r.checkoutRequestId, r);
+      const settled = await settleMpesa(r.checkoutRequestId, r);
+      if (settled?.status === "paid" && settled.saleId) {
+        const saleId = settled.saleId;
+        after(() => submitSaleToEtims(saleId));
+      }
     } catch (e) {
       console.error("M-Pesa callback failed", e);
     }

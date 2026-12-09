@@ -5,6 +5,8 @@ import { getOwnedShop, getOwner, getOwnerShops, getSeller } from "@/lib/auth";
 import { getTillSession } from "@/lib/session";
 import { PinScreen } from "@/components/pos/PinScreen";
 import { Till } from "@/components/pos/Till";
+import { after } from "next/server";
+import { retryEtims } from "@/lib/etims-sync";
 import { setupTill } from "./actions";
 
 export default async function PosPage() {
@@ -55,7 +57,8 @@ export default async function PosPage() {
     return <PinScreen shopName={shop.name} people={people} />;
   }
 
-  // 3. Selling.
+  // 3. Selling. Catch up on any KRA invoices that are still waiting.
+  if (shop.etimsEnabled) after(() => retryEtims(shop.id));
   const products = await db
     .select({
       id: schema.products.id,

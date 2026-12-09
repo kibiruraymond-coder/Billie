@@ -115,4 +115,80 @@ describe.skipIf(!url)("cash sales", () => {
       expect(r?.saleId ?? null).toBeNull();
     }
   });
+
+  it("sends sales and credit notes to KRA eTIMS, registering items first", async () => {
+    const http = await import("node:http");
+    const calls: { path: string; body: Record<string, unknown> }[] = [];
+    let rcpt = 0;
+    const server = http.createServer((req, res) => {
+      let b = "";
+      req.on("data", (c) => (b += c));
+      req.on("end", () => {
+        calls.push({ path: req.url!, body: JSON.parse(b) });
+        const data =
+          req.url === "/selectInitOsdcInfo"
+            ? { info: { cmcKey: "CMC-KEY", sdcId: "KRACU0100000001", mrcNo: "WIS00000001" } }
+            : req.url === "/saveTrnsSalesOsdc"
+              ? { curRcptNo: ++rcpt, totRcptNo: rcpt, intrlData: "INTRLDATA", rcptSign: "SIGN" + rcpt, sdcDateTime: "20261209100000" }
+              : {};
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ resultCd: "000", resultMsg: "It is succeeded", data }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, r));
+    process.env.ETIMS_BASE_URL = `http://localhost:${(server.address() as { port: number }).port}`;
+    try {
+      const sync = await import("@/lib/etims-sync");
+      await db
+        .update(schema.shops)
+        .set({ kraPin: "P051234567X", etimsEnabled: true, etimsDeviceSerial: "SN1", etimsDefaultItemClass: "5059690800" })
+        .where(eq(schema.shops.id, shopId));
+      const [shop] = await db.select().from(schema.shops).where(eq(schema.shops.id, shopId));
+      await sync.initEtimsDevice(shop);
+
+      const r = await mod.createCashSale(seller(), { lines: [{ productId: sugarId, quantity: 1 }], cashTenderedCents: 18000 });
+      await sync.submitSaleToEtims(r.saleId);
+      let [sale] = await db.select().from(schema.sales).where(eq(schema.sales.id, r.saleId));
+      expect(sale.etimsStatus).toBe("sent");
+      expect(sale.etimsSignature).toBe("SIGN1");
+      expect(calls.map((c) => c.path)).toEqual(["/selectInitOsdcInfo", "/saveItem", "/saveTrnsSalesOsdc"]);
+      expect(calls[2].body).toMatchObject({ cmcKey: "CMC-KEY", invcNo: sale.etimsInvoiceNo, totAmt: 180 });
+
+      // A second sale of the same product doesn't register it again.
+      const r2 = await mod.createCashSale(seller(), { lines: [{ productId: sugarId, quantity: 1 }], cashTenderedCents: 18000 });
+      await sync.submitSaleToEtims(r2.saleId);
+      expect(calls.filter((c) => c.path === "/saveItem")).toHaveLength(1);
+
+      // Voiding sends a credit note pointing at the original invoice.
+      await mod.voidSale(shopId, r.saleId, "Otieno", "Returned");
+      await sync.submitCreditNoteToEtims(r.saleId);
+      [sale] = await db.select().from(schema.sales).where(eq(schema.sales.id, r.saleId));
+      expect(sale.etimsVoidStatus).toBe("sent");
+      const credit = calls.at(-1)!.body;
+      expect(credit).toMatchObject({ rcptTyCd: "R", orgInvcNo: sale.etimsInvoiceNo, invcNo: sale.etimsCreditInvoiceNo });
+    } finally {
+      server.close();
+      delete process.env.ETIMS_BASE_URL;
+      await db.update(schema.shops).set({ etimsEnabled: false }).where(eq(schema.shops.id, shopId));
+    }
+  });
+
+  it("keeps a sale waiting when KRA can't be reached, and retries it", async () => {
+    const sync = await import("@/lib/etims-sync");
+    await db.update(schema.shops).set({ etimsEnabled: true }).where(eq(schema.shops.id, shopId));
+    process.env.ETIMS_BASE_URL = "http://localhost:9"; // nothing listens here
+    try {
+      const r = await mod.createCashSale(seller(), { lines: [{ productId: sugarId, quantity: 1 }], cashTenderedCents: 18000 });
+      await sync.submitSaleToEtims(r.saleId);
+      const [sale] = await db.select().from(schema.sales).where(eq(schema.sales.id, r.saleId));
+      expect(sale.etimsStatus).toBe("failed");
+      expect(sale.etimsAttempts).toBe(1);
+      await sync.retryEtims(shopId);
+      const [again] = await db.select().from(schema.sales).where(eq(schema.sales.id, r.saleId));
+      expect(again.etimsAttempts).toBeGreaterThan(1);
+    } finally {
+      delete process.env.ETIMS_BASE_URL;
+      await db.update(schema.shops).set({ etimsEnabled: false }).where(eq(schema.shops.id, shopId));
+    }
+  });
 });
