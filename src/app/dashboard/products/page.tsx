@@ -6,6 +6,7 @@ import { formatKes } from "@/lib/money";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProductFields } from "@/components/ProductFields";
+import { SpreadsheetFileButton } from "@/components/SpreadsheetFileButton";
 import { createProduct, importProducts } from "./actions";
 
 export default async function ProductsPage({ searchParams }: PageProps<"/dashboard/products">) {
@@ -89,9 +90,11 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
         <section className="card">
           <h2 className="mb-1 font-semibold">Paste from a spreadsheet</h2>
           <p className="mb-3 text-xs text-slate-500">
-            One product per line, columns in this order: name, barcode, price, cost, stock, category. Copy straight from Excel.
+            One product per line, columns in this order: name, barcode, price, cost, stock, category. Copy straight from Excel,
+            or tap + to import a whole Excel or CSV file (columns are matched by their headings).
           </p>
           <ActionForm action={importProducts} resetOnSuccess className="space-y-3">
+            <SpreadsheetFileButton />
             <textarea className="input h-32 font-mono text-xs" name="rows" placeholder={"Sugar 1kg, 6161101600014, 180, 160, 24, Groceries"} />
             <SubmitButton pendingText="Importing…">Import</SubmitButton>
           </ActionForm>
