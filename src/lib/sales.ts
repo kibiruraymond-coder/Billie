@@ -20,7 +20,7 @@ export type PricedItem = {
 
 export type Payment =
   | { method: "cash"; tenderedCents: number }
-  | { method: "mpesa"; reference: string | null; phone?: string | null; manual: boolean };
+  | { method: "mpesa"; reference: string | null; phone?: string | null; manual: boolean; payerName?: string | null };
 
 function mergeLines(lines: { productId: number; quantity: number }[]) {
   const wanted = new Map<number, number>();
@@ -99,6 +99,7 @@ export async function saveSaleTx(
     receiptNo,
     staffId: seller.staffId,
     sellerName: seller.name,
+    shiftId: seller.shiftId ?? null,
     subtotalCents: totalCents,
     totalCents,
     paidCents,
@@ -117,6 +118,7 @@ export async function saveSaleTx(
     reference: payment.method === "mpesa" ? payment.reference : null,
     phone: payment.method === "mpesa" ? payment.phone ?? null : null,
     manual: payment.method === "mpesa" ? payment.manual : false,
+    payerName: payment.method === "mpesa" ? payment.payerName ?? null : null,
   });
 
   for (const i of items) {

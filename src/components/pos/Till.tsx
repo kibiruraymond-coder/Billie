@@ -9,6 +9,7 @@ import { parkFailed, readQueue, removeFromQueue } from "@/lib/offline-queue";
 import { PayDialog, type Done } from "./PayDialog";
 import { RecentSales } from "./RecentSales";
 import { DoneDialog } from "./DoneDialog";
+import { CloseTill } from "./CloseTill";
 
 type Product = {
   id: number;
@@ -25,12 +26,16 @@ export function Till({
   seller,
   products,
   mpesaEnabled,
+  cashierCanVoid,
+  tillPay,
   receiptHeader,
 }: {
   shopName: string;
   seller: { name: string; role: string };
   products: Product[];
   mpesaEnabled: boolean;
+  cashierCanVoid: boolean;
+  tillPay: { number: string | null } | null;
   receiptHeader: { name: string; location: string | null; phone: string | null; kraPin: string | null; footer: string | null };
 }) {
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -41,6 +46,7 @@ export function Till({
   const [flash, setFlash] = useState<string | null>(null);
   const [lastCart, setLastCart] = useState<CartLine[]>([]);
   const [showRecent, setShowRecent] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [queued, setQueued] = useState(0);
   const [online, setOnline] = useState(true);
 
@@ -140,8 +146,9 @@ export function Till({
           <Link href="/dashboard" className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600">Dashboard</Link>
         )}
         <form action={lockTill}>
-          <button className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600" type="submit">Lock</button>
+          <button className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600" type="submit" title="Lock for a short break. Your till stays open.">Lock</button>
         </form>
+        <button type="button" onClick={() => setClosing(true)} className="rounded bg-amber-500 px-3 py-1 text-sm font-semibold text-black hover:bg-amber-400">Close till</button>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -257,12 +264,14 @@ export function Till({
           totalCents={total}
           cart={cart}
           mpesaEnabled={mpesaEnabled}
+          tillPay={tillPay}
           onCancel={() => { setPaying(false); searchRef.current?.focus(); }}
           onDone={finish}
         />
       )}
       {done && <DoneDialog result={done} cart={lastCart} seller={seller.name} header={receiptHeader} onNext={newSale} />}
-      {showRecent && <RecentSales canVoid={seller.role !== "cashier"} onClose={() => { setShowRecent(false); router.refresh(); }} />}
+      {closing && <CloseTill queued={queued} onCancel={() => setClosing(false)} />}
+      {showRecent && <RecentSales canVoid={seller.role !== "cashier" || cashierCanVoid} onClose={() => { setShowRecent(false); router.refresh(); }} />}
     </div>
   );
 }

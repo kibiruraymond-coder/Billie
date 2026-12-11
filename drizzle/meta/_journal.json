@@ -22,6 +22,20 @@
       "when": 1796802790526,
       "tag": "0002_etims",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1796979762403,
+      "tag": "0003_shifts",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1796982448176,
+      "tag": "0004_till_payments",
+      "breakpoints": true
     }
   ]
 }

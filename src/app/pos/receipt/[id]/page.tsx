@@ -15,9 +15,11 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
   if (!sale) notFound();
   const [shop] = await db.select().from(schema.shops).where(eq(schema.shops.id, sale.shopId));
 
-  // Only the shop's owner, or someone selling at that shop's till, can see it.
+  // The shop's owner and managers at its till can see any receipt; cashiers only their own.
   const [owner, seller] = await Promise.all([getOwner(), getSeller()]);
-  const allowed = owner?.id === shop.ownerId || seller?.shopId === shop.id;
+  const allowed =
+    owner?.id === shop.ownerId ||
+    (seller?.shopId === shop.id && (seller.role !== "cashier" || sale.staffId === seller.staffId));
   if (!allowed) notFound();
 
   const [items, pays] = await Promise.all([
@@ -64,7 +66,7 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
       <div className="flex justify-between text-sm font-bold"><span>TOTAL</span><span>{formatKes(sale.totalCents)}</span></div>
       {pays.map((p) => (
         <div key={p.id} className="flex justify-between">
-          <span>{p.method === "cash" ? "Cash" : "M-Pesa"}{p.reference ? ` ${p.reference}` : ""}</span>
+          <span>{p.method === "cash" ? "Cash" : "M-Pesa"}{p.reference ? ` ${p.reference}` : ""}{p.payerName ? ` (${p.payerName.split(" ")[0]})` : ""}</span>
           <span>{formatKes(p.method === "cash" ? sale.paidCents : p.amountCents).replace("KES ", "")}</span>
         </div>
       ))}

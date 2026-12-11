@@ -40,6 +40,8 @@ export const shops = mysqlTable(
     kraPin: varchar("kra_pin", { length: 20 }),
     receiptFooter: varchar("receipt_footer", { length: 255 }),
     nextReceiptNo: int("next_receipt_no").notNull().default(1),
+    // When on, cashiers can void their own sales from the till without a manager's PIN.
+    cashierCanVoid: boolean("cashier_can_void").notNull().default(true),
     // M-Pesa (Daraja) settings. Secrets are stored encrypted (see src/lib/crypto.ts).
     mpesaEnabled: boolean("mpesa_enabled").notNull().default(false),
     mpesaEnv: mysqlEnum("mpesa_env", ["sandbox", "production"]).notNull().default("sandbox"),
@@ -49,6 +51,9 @@ export const shops = mysqlTable(
     mpesaConsumerKeyEnc: text("mpesa_consumer_key_enc"),
     mpesaConsumerSecretEnc: text("mpesa_consumer_secret_enc"),
     mpesaPasskeyEnc: text("mpesa_passkey_enc"),
+    // Set once Safaricom has our C2B address, so payments made straight to the till reach Billie.
+    c2bRegisteredAt: timestamp("c2b_registered_at"),
+    c2bRegisteredUrl: varchar("c2b_registered_url", { length: 255 }),
     // KRA eTIMS (OSCU) settings
     etimsEnabled: boolean("etims_enabled").notNull().default(false),
     etimsEnv: mysqlEnum("etims_env", ["sandbox", "production"]).notNull().default("sandbox"),
@@ -78,6 +83,29 @@ export const staff = mysqlTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("staff_shop_idx").on(t.shopId)],
+);
+
+/**
+ * A shift: one person's time on the till, from opening it with a cash float
+ * to closing it with a cash count. staffId is null when the owner sells.
+ */
+export const shifts = mysqlTable(
+  "shifts",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    shopId: int("shop_id").notNull(),
+    staffId: int("staff_id"),
+    sellerName: varchar("seller_name", { length: 120 }).notNull(),
+    openingFloatCents: int("opening_float_cents").notNull().default(0),
+    openedAt: timestamp("opened_at").defaultNow().notNull(),
+    closedAt: timestamp("closed_at"),
+    // Filled in when the till is closed.
+    countedCashCents: int("counted_cash_cents"),
+    expectedCashCents: int("expected_cash_cents"),
+    closedBy: varchar("closed_by", { length: 120 }),
+    closeNote: varchar("close_note", { length: 255 }),
+  },
+  (t) => [index("shifts_shop_opened_idx").on(t.shopId, t.openedAt)],
 );
 
 export const categories = mysqlTable(
@@ -173,6 +201,8 @@ export const sales = mysqlTable(
     etimsAttempts: int("etims_attempts").notNull().default(0),
     // Credit note sent to KRA when a sale is voided
     etimsVoidStatus: mysqlEnum("etims_void_status", ["none", "pending", "sent", "failed"]).notNull().default("none"),
+    // The cashier's shift (open till to close till) this sale belongs to.
+    shiftId: int("shift_id"),
     // Set when a sale was made offline and synced later; stops double-saving.
     clientId: varchar("client_id", { length: 64 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -181,6 +211,7 @@ export const sales = mysqlTable(
     uniqueIndex("sales_shop_receipt_uq").on(t.shopId, t.receiptNo),
     uniqueIndex("sales_shop_client_uq").on(t.shopId, t.clientId),
     index("sales_shop_created_idx").on(t.shopId, t.createdAt),
+    index("sales_shift_idx").on(t.shiftId),
   ],
 );
 
@@ -211,6 +242,8 @@ export const payments = mysqlTable(
     phone: varchar("phone", { length: 20 }),
     // true when the cashier typed an M-Pesa code instead of using the phone prompt
     manual: boolean("manual").notNull().default(false),
+    // Name Safaricom gave for a payment made straight to the till (C2B)
+    payerName: varchar("payer_name", { length: 120 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("payments_sale_idx").on(t.saleId)],
@@ -237,6 +270,28 @@ export const mpesaRequests = mysqlTable(
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
   },
   (t) => [uniqueIndex("mpesa_checkout_uq").on(t.checkoutRequestId), index("mpesa_shop_idx").on(t.shopId)],
+);
+
+/**
+ * Payments customers made straight to the shop's till or paybill (Safaricom C2B).
+ * Safaricom sends each one to us; the cashier then links it to a sale.
+ */
+export const mpesaTillPayments = mysqlTable(
+  "mpesa_till_payments",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    shopId: int("shop_id").notNull(),
+    transId: varchar("trans_id", { length: 32 }).notNull(),
+    amountCents: int("amount_cents").notNull(),
+    payerName: varchar("payer_name", { length: 120 }),
+    // Safaricom hides the full number; this is whatever they send.
+    phone: varchar("phone", { length: 80 }),
+    billRef: varchar("bill_ref", { length: 40 }),
+    transTime: varchar("trans_time", { length: 20 }),
+    saleId: int("sale_id"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("till_payments_trans_uq").on(t.transId), index("till_payments_shop_idx").on(t.shopId, t.createdAt)],
 );
 
 /** Products registered with KRA eTIMS, per shop (each shop is a KRA branch). */

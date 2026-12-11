@@ -3,6 +3,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { getOpenShift } from "./shifts";
 import { getOwnerSession, getStaffSession, getTillSession } from "./session";
 
 export const getOwner = cache(async () => {
@@ -38,6 +39,8 @@ export type Seller = {
   staffId: number | null;
   name: string;
   role: "owner" | "manager" | "cashier";
+  /** The open shift (till opened with a float). Sales need one. */
+  shiftId: number | null;
 };
 
 /**
@@ -46,6 +49,14 @@ export type Seller = {
  * unlocked it with their PIN, or the owner is signed in on it.
  */
 export const getSeller = cache(async (): Promise<Seller | null> => {
+  const person = await getTillPerson();
+  if (!person) return null;
+  const shift = await getOpenShift({ shopId: person.shopId, staffId: person.staffId });
+  return { ...person, shiftId: shift?.id ?? null };
+});
+
+/** Who has unlocked this till, whether or not they have opened a shift yet. */
+const getTillPerson = cache(async (): Promise<Omit<Seller, "shiftId"> | null> => {
   const till = await getTillSession();
   if (!till) return null;
   const shop = await getOwnedShop(till.ownerId, till.shopId);

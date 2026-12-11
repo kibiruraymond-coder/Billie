@@ -5,6 +5,7 @@ import { getOwnedShop, getOwner, getOwnerShops, getSeller } from "@/lib/auth";
 import { getTillSession } from "@/lib/session";
 import { PinScreen } from "@/components/pos/PinScreen";
 import { Till } from "@/components/pos/Till";
+import { OpenTill } from "@/components/pos/OpenTill";
 import { after } from "next/server";
 import { retryEtims } from "@/lib/etims-sync";
 import { setupTill } from "./actions";
@@ -59,7 +60,12 @@ export default async function PosPage() {
     return <PinScreen shopName={shop.name} people={people} />;
   }
 
-  // 3. Selling. Catch up on any KRA invoices that are still waiting.
+  // 3. Unlocked, but this person hasn't opened the till yet: count the float.
+  if (!seller.shiftId) {
+    return <OpenTill shopName={shop.name} sellerName={seller.name} />;
+  }
+
+  // 4. Selling. Catch up on any KRA invoices that are still waiting.
   if (shop.etimsEnabled) after(() => retryEtims(shop.id));
   const products = await db
     .select({
@@ -83,6 +89,8 @@ export default async function PosPage() {
       seller={{ name: seller.name, role: seller.role }}
       products={products.map((p) => ({ ...p, stock: p.stock === null ? null : Number(p.stock) }))}
       mpesaEnabled={shop.mpesaEnabled}
+      cashierCanVoid={shop.cashierCanVoid}
+      tillPay={shop.c2bRegisteredAt ? { number: shop.mpesaType === "till" ? shop.mpesaTillNumber || shop.mpesaShortcode : shop.mpesaShortcode } : null}
       receiptHeader={{ name: shop.name, location: shop.location, phone: shop.phone, kraPin: shop.kraPin, footer: shop.receiptFooter }}
     />
   );
