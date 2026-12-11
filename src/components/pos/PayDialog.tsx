@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { checkMpesa, completeCashSale, completeManualMpesaSale, startMpesa } from "@/app/pos/actions";
+import { checkMpesa, completeCashSale, completeManualMpesaSale, completeTillPaymentSale, startMpesa, tillPayments } from "@/app/pos/actions";
 import type { CartLine } from "@/lib/cart";
 import { formatKes, toCents } from "@/lib/money";
 import { addToQueue, isNetworkError, newClientId } from "@/lib/offline-queue";
@@ -12,21 +12,25 @@ export type Done = {
   changeCents: number;
   method: "cash" | "mpesa";
   mpesaCode?: string | null;
+  payerName?: string | null;
   offline?: boolean;
 };
 
-type Tab = "cash" | "prompt" | "code";
+type Tab = "cash" | "prompt" | "till" | "code";
 
 export function PayDialog({
   totalCents,
   cart,
   mpesaEnabled,
+  tillPay,
   onCancel,
   onDone,
 }: {
   totalCents: number;
   cart: CartLine[];
   mpesaEnabled: boolean;
+  /** Set when Safaricom sends Billie payments made straight to the till. */
+  tillPay: { number: string | null } | null;
   onCancel: () => void;
   onDone: (d: Done) => void;
 }) {
@@ -60,9 +64,10 @@ export function PayDialog({
           <h2 className="text-lg font-semibold">Take payment</h2>
           <span className="text-2xl font-bold">{formatKes(totalCents)}</span>
         </div>
-        <div className="mt-4 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 text-sm" role="tablist">
+        <div className={`mt-4 grid ${tillPay ? "grid-cols-4" : "grid-cols-3"} gap-1 rounded-lg bg-slate-100 p-1 text-sm`} role="tablist">
           <TabBtn active={tab === "cash"} onClick={() => { setTab("cash"); setError(null); }}>Cash</TabBtn>
           <TabBtn active={tab === "prompt"} onClick={() => { setTab("prompt"); setError(null); }}>M-Pesa prompt</TabBtn>
+          {tillPay && <TabBtn active={tab === "till"} onClick={() => { setTab("till"); setError(null); }}>Paid to till</TabBtn>}
           <TabBtn active={tab === "code"} onClick={() => { setTab("code"); setError(null); }}>M-Pesa code</TabBtn>
         </div>
 
@@ -86,6 +91,17 @@ export function PayDialog({
               M-Pesa prompts are not set up for this shop. The owner can add them in Shop settings. Meanwhile, use the M-Pesa code tab.
             </p>
           )
+        )}
+        {tab === "till" && tillPay && (
+          <TillPay totalCents={totalCents} tillNumber={tillPay.number} onCancel={onCancel} pay={async (paymentId) => {
+            try {
+              const r = await completeTillPaymentSale({ lines, paymentId });
+              if (r.ok) onDone({ saleId: r.saleId, receiptNo: r.receiptNo, totalCents: r.totalCents, changeCents: 0, method: "mpesa", mpesaCode: r.mpesaCode, payerName: r.payerName });
+              else setError(r.error);
+            } catch {
+              setError("No internet connection. Check the customer's M-Pesa message and use the M-Pesa code tab.");
+            }
+          }} />
         )}
         {tab === "code" && (
           <CodePay totalCents={totalCents} onCancel={onCancel} pay={async (code) => {
@@ -236,6 +252,83 @@ function PromptPay({
       <Actions onCancel={onCancel} pending={pending} disabled={phone.replace(/\D/g, "").length < 9} onGo={send} label="Send prompt" />
     </>
   );
+}
+
+type TillPayment = Awaited<ReturnType<typeof tillPayments>>[number];
+
+/**
+ * The customer pays to the till from their own phone. Safaricom tells Billie, and the
+ * payment shows here with their name; the cashier taps it to finish the sale.
+ */
+function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number; tillNumber: string | null; pay: (id: number) => Promise<void>; onCancel: () => void }) {
+  const [rows, setRows] = useState<TillPayment[] | null>(null);
+  const [pending, start] = useTransition();
+  const [openedAt] = useState(() => Date.now());
+  const due = Math.ceil(totalCents / 100) * 100;
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => tillPayments().then((r) => alive && setRows(r)).catch(() => {});
+    load();
+    const t = setInterval(load, 3000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+
+  // Payments for the right amount that arrived after this screen opened (with 2 minutes' grace) come first.
+  const fresh = (r: TillPayment) => new Date(r.createdAt).getTime() > openedAt - 120_000;
+  const matches = (rows ?? []).filter((r) => r.amountCents === due && fresh(r));
+  const others = (rows ?? []).filter((r) => !matches.includes(r));
+
+  const Row = ({ r, best }: { r: TillPayment; best?: boolean }) => {
+    const enough = r.amountCents >= due;
+    return (
+      <li className={`flex items-center gap-3 rounded-lg border p-3 ${best ? "border-teal-600 bg-teal-50" : "border-slate-200"}`}>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-semibold">{r.payerName || "Name not given"}</div>
+          <div className="text-xs text-slate-500">{r.transId} · {formatTime(r.createdAt)}</div>
+        </div>
+        <div className="text-right font-semibold">{formatKes(r.amountCents)}</div>
+        <button type="button" className={best ? "btn-primary" : "btn-secondary"} disabled={!enough || pending} onClick={() => start(() => pay(r.id))}
+          title={enough ? "Use this payment" : "Less than the total"}>
+          {pending ? "…" : "Use"}
+        </button>
+      </li>
+    );
+  };
+
+  return (
+    <div className="mt-4">
+      <p className="text-sm text-slate-600">
+        Ask the customer to pay <b>{formatKes(due)}</b>{tillNumber ? <> to till <b>{tillNumber}</b></> : " to your till"}. Their name appears here as soon as the money arrives.
+      </p>
+      {rows === null ? (
+        <p className="mt-4 text-sm text-slate-500">Loading…</p>
+      ) : (
+        <>
+          {matches.length === 0 && (
+            <div className="mt-4 flex items-center gap-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+              <span className="h-5 w-5 animate-spin rounded-full border-2 border-teal-200 border-t-teal-700" aria-hidden />
+              Waiting for a payment of {formatKes(due)}…
+            </div>
+          )}
+          {matches.length > 0 && <ul className="mt-4 space-y-2">{matches.map((r) => <Row key={r.id} r={r} best />)}</ul>}
+          {others.length > 0 && (
+            <details className="mt-3 text-sm">
+              <summary className="cursor-pointer text-slate-600">Other payments in the last hour ({others.length})</summary>
+              <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">{others.map((r) => <Row key={r.id} r={r} />)}</ul>
+            </details>
+          )}
+        </>
+      )}
+      <div className="mt-4">
+        <button type="button" className="btn-secondary w-full" onClick={onCancel} disabled={pending}>Back</button>
+      </div>
+    </div>
+  );
+}
+
+function formatTime(iso: string) {
+  return new Date(iso).toLocaleTimeString("en-KE", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit" });
 }
 
 function CodePay({ totalCents, pay, onCancel }: { totalCents: number; pay: (code: string) => Promise<void>; onCancel: () => void }) {

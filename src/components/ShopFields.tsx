@@ -1,4 +1,4 @@
-type S = { name?: string; location?: string | null; phone?: string | null; kraPin?: string | null; receiptFooter?: string | null };
+type S = { name?: string; location?: string | null; phone?: string | null; kraPin?: string | null; receiptFooter?: string | null; cashierCanVoid?: boolean };
 
 export function ShopFields({ s = {} }: { s?: S }) {
   return (
@@ -23,6 +23,16 @@ export function ShopFields({ s = {} }: { s?: S }) {
         <label className="label" htmlFor="receiptFooter">Receipt message</label>
         <input className="input" id="receiptFooter" name="receiptFooter" defaultValue={s.receiptFooter ?? ""} placeholder="Thank you for shopping with us!" />
       </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" name="cashierCanVoid" defaultChecked={s.cashierCanVoid ?? true} className="mt-1" />
+        <span>
+          <b>Cashiers can void sales</b>
+          <span className="block text-slate-500">
+            Cashiers can cancel their own sales from today&apos;s open till, with a reason. Every void shows on their end-of-day report.
+            Switch off to need a manager&apos;s PIN for every void.
+          </span>
+        </span>
+      </label>
     </div>
   );
 }

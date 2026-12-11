@@ -34,6 +34,7 @@ export function DoneDialog({
           <>
             <div className="mt-4 text-sm text-slate-600">Paid by M-Pesa</div>
             <div className="text-2xl font-bold text-teal-800">{formatKes(result.totalCents)}</div>
+            {result.payerName && <div className="mt-1 font-semibold">from {result.payerName}</div>}
             {result.mpesaCode && <div className="mt-1 font-mono text-sm">{result.mpesaCode}</div>}
           </>
         )}

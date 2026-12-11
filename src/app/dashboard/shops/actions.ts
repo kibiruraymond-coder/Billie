@@ -8,6 +8,8 @@ import { setCurrentShop } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { encrypt } from "@/lib/crypto";
 import { initEtimsDevice } from "@/lib/etims-sync";
+import { registerTillPayments } from "@/lib/till-payments";
+import { SaleError } from "@/lib/sales";
 
 function fields(fd: FormData) {
   return {
@@ -16,6 +18,7 @@ function fields(fd: FormData) {
     phone: str(fd, "phone") || null,
     kraPin: str(fd, "kraPin").toUpperCase() || null,
     receiptFooter: str(fd, "receiptFooter") || null,
+    cashierCanVoid: fd.get("cashierCanVoid") === "on",
   };
 }
 
@@ -121,4 +124,20 @@ export async function updateEtims(_: FormState, fd: FormData): Promise<FormState
   } catch (e) {
     return { error: `Saved, but connecting to KRA failed: ${(e as Error).message}` };
   }
+}
+
+/** Gives Safaricom Billie's address for payments made straight to the till (C2B). */
+export async function registerTillPaymentsAction(_: FormState, fd: FormData): Promise<FormState> {
+  const owner = await requireOwner();
+  const id = Number(fd.get("id"));
+  const [shop] = await db.select().from(schema.shops).where(and(eq(schema.shops.id, id), eq(schema.shops.ownerId, owner.id)));
+  if (!shop) return { error: "Shop not found" };
+  try {
+    await registerTillPayments(shop);
+  } catch (e) {
+    if (e instanceof SaleError) return { error: `Safaricom said: ${e.message}` };
+    throw e;
+  }
+  revalidatePath(`/dashboard/shops/${id}`);
+  return { ok: "Done. Payments made straight to your till will now show on the till with the customer's name." };
 }
