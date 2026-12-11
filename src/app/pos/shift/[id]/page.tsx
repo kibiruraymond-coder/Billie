@@ -48,8 +48,8 @@ export default async function ShiftReportPage({ params, searchParams }: PageProp
       {row("Sales", String(r.salesCount))}
       {row("TOTAL SALES", kes(r.totalCents), true)}
       {row("  Cash", kes(r.cashCents))}
-      {row("  M-Pesa prompt", kes(r.mpesaPromptCents))}
-      {row("  M-Pesa code", kes(r.mpesaCodeCents))}
+      {row("  M-Pesa (automatic)", kes(r.mpesaPromptCents))}
+      {row("  M-Pesa (code typed)", kes(r.mpesaCodeCents))}
       {row(`Voided (${r.voidCount})`, kes(r.voidCents))}
       {r.voids.map((v) => (
         <div key={v.receiptNo} className="pl-2 text-[11px]">#{v.receiptNo} {kes(v.totalCents)} by {v.voidedBy}: {v.voidReason}</div>

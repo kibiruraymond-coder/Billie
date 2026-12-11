@@ -27,6 +27,7 @@ export function Till({
   products,
   mpesaEnabled,
   cashierCanVoid,
+  tillPay,
   receiptHeader,
 }: {
   shopName: string;
@@ -34,6 +35,7 @@ export function Till({
   products: Product[];
   mpesaEnabled: boolean;
   cashierCanVoid: boolean;
+  tillPay: { number: string | null } | null;
   receiptHeader: { name: string; location: string | null; phone: string | null; kraPin: string | null; footer: string | null };
 }) {
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -262,6 +264,7 @@ export function Till({
           totalCents={total}
           cart={cart}
           mpesaEnabled={mpesaEnabled}
+          tillPay={tillPay}
           onCancel={() => { setPaying(false); searchRef.current?.focus(); }}
           onDone={finish}
         />

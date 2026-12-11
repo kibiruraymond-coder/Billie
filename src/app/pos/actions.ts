@@ -12,6 +12,7 @@ import { createSale, SaleError, voidSale } from "@/lib/sales";
 import { checkMpesaPayment, startMpesaPayment, type MpesaStatus } from "@/lib/mpesa-payments";
 import { normaliseKenyanPhone } from "@/lib/phone";
 import { closeShift, openShift } from "@/lib/shifts";
+import { saleFromTillPayment, unclaimedTillPayments } from "@/lib/till-payments";
 
 export async function setupTill(fd: FormData) {
   const owner = await requireOwner();
@@ -183,6 +184,25 @@ async function cashierMayVoid(seller: NonNullable<Awaited<ReturnType<typeof getS
     .from(schema.sales)
     .where(and(eq(schema.sales.id, saleId), eq(schema.sales.shopId, seller.shopId), eq(schema.sales.shiftId, seller.shiftId)));
   return Boolean(sale);
+}
+
+/** Payments that came straight to the till and haven't been used for a sale yet. */
+export async function tillPayments() {
+  const seller = await getSeller();
+  if (!seller) return [];
+  return unclaimedTillPayments(seller.shopId);
+}
+
+/** The customer paid to the till themselves; the cashier picks their payment from the list. */
+export async function completeTillPaymentSale(input: { lines: Lines; paymentId: number }) {
+  const seller = await getSeller();
+  if (!seller) return LOCKED;
+  if (!seller.shiftId) return NO_SHIFT;
+  return run(async () => {
+    const r = await saleFromTillPayment(seller, input.lines, Number(input.paymentId));
+    reportToKra(r.saleId, seller.shopId);
+    return { ok: true as const, ...r };
+  });
 }
 
 /** Voids a sale from the till. Needs the owner, a manager, a manager's PIN, or a cashier when the shop allows it. */

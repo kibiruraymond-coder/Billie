@@ -90,6 +90,7 @@ export default async function PosPage() {
       products={products.map((p) => ({ ...p, stock: p.stock === null ? null : Number(p.stock) }))}
       mpesaEnabled={shop.mpesaEnabled}
       cashierCanVoid={shop.cashierCanVoid}
+      tillPay={shop.c2bRegisteredAt ? { number: shop.mpesaType === "till" ? shop.mpesaTillNumber || shop.mpesaShortcode : shop.mpesaShortcode } : null}
       receiptHeader={{ name: shop.name, location: shop.location, phone: shop.phone, kraPin: shop.kraPin, footer: shop.receiptFooter }}
     />
   );

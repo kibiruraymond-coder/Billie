@@ -7,6 +7,8 @@ import { ShopFields } from "@/components/ShopFields";
 import { MpesaSettings } from "@/components/MpesaSettings";
 import { EtimsSettings } from "@/components/EtimsSettings";
 import { callbackUrl } from "@/lib/mpesa-payments";
+import { c2bUrls } from "@/lib/till-payments";
+import { TillPaymentsSettings } from "@/components/TillPaymentsSettings";
 import { updateShop } from "../actions";
 
 export default async function ShopSettings({ params }: PageProps<"/dashboard/shops/[id]">) {
@@ -24,6 +26,7 @@ export default async function ShopSettings({ params }: PageProps<"/dashboard/sho
       </ActionForm>
       <h2 className="mb-3 mt-8 text-lg font-semibold">M-Pesa</h2>
       <MpesaSettings shop={shop} callbackUrl={callbackUrl()} />
+      <TillPaymentsSettings shop={shop} confirmationUrl={c2bUrls(shop.id).confirmation} />
       <h2 className="mb-3 mt-8 text-lg font-semibold">KRA eTIMS</h2>
       <EtimsSettings shop={shop} />
     </section>

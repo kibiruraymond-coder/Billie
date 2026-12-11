@@ -4,6 +4,8 @@ import { formatKes } from "@/lib/money";
 import { formatShopTime, startOfShopDay } from "@/lib/time";
 import { openShifts, shiftsBetween, type ShiftReport } from "@/lib/shifts";
 import { ownerCloseShift } from "./actions";
+import { and, eq, gte, isNull, lt } from "drizzle-orm";
+import { db, schema } from "@/db";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -19,7 +21,23 @@ export default async function ShiftsPage({ searchParams }: PageProps<"/dashboard
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(wanted) ? new Date(`${wanted}T00:00:00+03:00`) : null;
   const from = parsed && !Number.isNaN(parsed.getTime()) && parsed <= today ? parsed : today;
   const to = new Date(from.getTime() + DAY_MS);
-  const [stillOpen, shifts] = await Promise.all([openShifts(shop.id), shiftsBetween(shop.id, from, to)]);
+  const [stillOpen, shifts, unlinked] = await Promise.all([
+    openShifts(shop.id),
+    shiftsBetween(shop.id, from, to),
+    // Money that came straight to the till but was never used for a sale.
+    db
+      .select()
+      .from(schema.mpesaTillPayments)
+      .where(
+        and(
+          eq(schema.mpesaTillPayments.shopId, shop.id),
+          isNull(schema.mpesaTillPayments.saleId),
+          gte(schema.mpesaTillPayments.createdAt, from),
+          lt(schema.mpesaTillPayments.createdAt, to),
+        ),
+      )
+      .orderBy(schema.mpesaTillPayments.createdAt),
+  ]);
   const closed = shifts.filter((s) => s.shift.closedAt);
   const totals = closed.reduce(
     (t, s) => ({ sales: t.sales + s.totalCents, diff: t.diff + (s.differenceCents ?? 0) }),
@@ -64,6 +82,27 @@ export default async function ShiftsPage({ searchParams }: PageProps<"/dashboard
           </>
         )}
       </section>
+
+      {unlinked.length > 0 && (
+        <section className="card">
+          <h2 className="mb-1 text-lg font-semibold">M-Pesa payments to the till not used for a sale</h2>
+          <p className="mb-3 text-sm text-slate-500">
+            Customers paid these straight to the till, but no cashier finished a sale with them. Check whether goods left the shop.
+          </p>
+          <table className="w-full text-sm">
+            <tbody className="divide-y divide-slate-100">
+              {unlinked.map((p) => (
+                <tr key={p.id}>
+                  <td className="py-2">{formatShopTime(p.createdAt)}</td>
+                  <td className="font-medium">{p.payerName || "Name not given"}</td>
+                  <td className="font-mono">{p.transId}</td>
+                  <td className="text-right font-semibold">{formatKes(p.amountCents)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
     </div>
   );
 }

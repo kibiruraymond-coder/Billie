@@ -66,7 +66,7 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
       <div className="flex justify-between text-sm font-bold"><span>TOTAL</span><span>{formatKes(sale.totalCents)}</span></div>
       {pays.map((p) => (
         <div key={p.id} className="flex justify-between">
-          <span>{p.method === "cash" ? "Cash" : "M-Pesa"}{p.reference ? ` ${p.reference}` : ""}</span>
+          <span>{p.method === "cash" ? "Cash" : "M-Pesa"}{p.reference ? ` ${p.reference}` : ""}{p.payerName ? ` (${p.payerName.split(" ")[0]})` : ""}</span>
           <span>{formatKes(p.method === "cash" ? sale.paidCents : p.amountCents).replace("KES ", "")}</span>
         </div>
       ))}

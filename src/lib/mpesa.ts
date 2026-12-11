@@ -141,3 +141,49 @@ export function resultMessage(code: number | string, desc?: string): string {
     default: return desc || "M-Pesa payment failed";
   }
 }
+
+/**
+ * C2B: tells Safaricom where to send payments made straight to the till or paybill.
+ * Safaricom refuses addresses containing words like "mpesa" or "safaricom".
+ */
+export async function registerC2bUrls(cfg: MpesaConfig, confirmationUrl: string, validationUrl: string) {
+  const res = await post<{ ResponseCode?: string; ResponseDescription?: string; errorMessage?: string }>(
+    cfg,
+    "/mpesa/c2b/v2/registerurl",
+    { ShortCode: cfg.shortcode, ResponseType: "Completed", ConfirmationURL: confirmationUrl, ValidationURL: validationUrl },
+  );
+  const ok = res.ResponseCode === "0" || res.ResponseCode === "00000000" || /success/i.test(res.ResponseDescription ?? "");
+  if (!ok) throw new MpesaError(res.ResponseDescription || res.errorMessage || "Safaricom did not accept the address");
+  return res;
+}
+
+export type C2bConfirmation = {
+  TransactionType?: string;
+  TransID?: string;
+  TransTime?: string;
+  TransAmount?: string | number;
+  BusinessShortCode?: string;
+  BillRefNumber?: string;
+  MSISDN?: string;
+  FirstName?: string;
+  MiddleName?: string;
+  LastName?: string;
+};
+
+export function parseC2b(body: C2bConfirmation | null) {
+  if (!body?.TransID) return null;
+  const amount = Number(body.TransAmount);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const name = [body.FirstName, body.MiddleName, body.LastName]
+    .map((n) => (n ?? "").trim())
+    .filter(Boolean)
+    .join(" ");
+  return {
+    transId: String(body.TransID).trim().toUpperCase().slice(0, 32),
+    amountCents: Math.round(amount * 100),
+    payerName: name ? name.toUpperCase().slice(0, 120) : null,
+    phone: body.MSISDN ? String(body.MSISDN).slice(0, 80) : null,
+    billRef: body.BillRefNumber ? String(body.BillRefNumber).slice(0, 40) : null,
+    transTime: body.TransTime ? String(body.TransTime).slice(0, 20) : null,
+  };
+}
