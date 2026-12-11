@@ -11,6 +11,7 @@ import { clearCookie, getTillSession, setStaffSession, setTillSession } from "@/
 import { createSale, SaleError, voidSale } from "@/lib/sales";
 import { checkMpesaPayment, startMpesaPayment, type MpesaStatus } from "@/lib/mpesa-payments";
 import { normaliseKenyanPhone } from "@/lib/phone";
+import { closeShift, openShift } from "@/lib/shifts";
 
 export async function setupTill(fd: FormData) {
   const owner = await requireOwner();
@@ -85,10 +86,52 @@ async function run<T>(fn: () => Promise<T>): Promise<T | { ok: false; error: str
 }
 
 const LOCKED = { ok: false as const, error: "The till is locked. Enter your PIN again." };
+const NO_SHIFT = { ok: false as const, error: "Open the till first (reload the page)." };
+
+/** The person at the till, only if they have opened a shift. */
+async function sellerWithShift() {
+  const seller = await getSeller();
+  if (!seller) return { error: LOCKED } as const;
+  if (!seller.shiftId) return { error: NO_SHIFT } as const;
+  return { seller } as const;
+}
+
+/** Start of a shift: the person counts the cash float in the drawer. */
+export async function openTill(_: FormState, fd: FormData): Promise<FormState> {
+  const seller = await getSeller();
+  if (!seller) redirect("/pos");
+  const float = Number(str(fd, "float").replace(/,/g, "") || "0");
+  if (!Number.isFinite(float) || float < 0) return { error: "Enter the cash in the drawer in shillings (0 if none)" };
+  try {
+    await openShift({ shopId: seller.shopId, staffId: seller.staffId, sellerName: seller.name, openingFloatCents: Math.round(float * 100) });
+  } catch (e) {
+    if (e instanceof SaleError) return { error: e.message };
+    throw e;
+  }
+  redirect("/pos");
+}
+
+/** End of a shift: the person counts the cash, Billie works out short or over. */
+export async function closeTill(input: { countedCashCents: number; note?: string }) {
+  const r = await sellerWithShift();
+  if (r.error) return r.error;
+  const { seller } = r;
+  return run(async () => {
+    await closeShift({
+      shiftId: seller.shiftId!,
+      shopId: seller.shopId,
+      countedCashCents: Number(input.countedCashCents),
+      closedBy: seller.name,
+      note: input.note,
+    });
+    return { ok: true as const, shiftId: seller.shiftId! };
+  });
+}
 
 export async function completeCashSale(input: { lines: Lines; cashTenderedCents: number }): Promise<SaleResult> {
   const seller = await getSeller();
   if (!seller) return LOCKED;
+  if (!seller.shiftId) return NO_SHIFT;
   return run(async () => {
     const r = await createSale(seller, {
       lines: input.lines,
@@ -103,6 +146,7 @@ export async function completeCashSale(input: { lines: Lines; cashTenderedCents:
 export async function completeManualMpesaSale(input: { lines: Lines; code: string }): Promise<SaleResult> {
   const seller = await getSeller();
   if (!seller) return LOCKED;
+  if (!seller.shiftId) return NO_SHIFT;
   const code = input.code.trim().toUpperCase();
   if (!/^[A-Z0-9]{10}$/.test(code)) return { ok: false, error: "An M-Pesa code has 10 letters and numbers, like TLK2AB3CDE" };
   return run(async () => {
@@ -115,6 +159,7 @@ export async function completeManualMpesaSale(input: { lines: Lines; code: strin
 export async function startMpesa(input: { lines: Lines; phone: string }) {
   const seller = await getSeller();
   if (!seller) return LOCKED;
+  if (!seller.shiftId) return NO_SHIFT;
   const phone = normaliseKenyanPhone(input.phone);
   if (!phone) return { ok: false as const, error: "Enter a Safaricom number like 0712 345 678" };
   return run(async () => ({ ok: true as const, ...(await startMpesaPayment(seller, input.lines, phone)) }));
@@ -128,7 +173,19 @@ export async function checkMpesa(requestId: number): Promise<MpesaStatus> {
   return r;
 }
 
-/** Voids a sale from the till. Needs the owner, or a manager's PIN. */
+/** The shop lets cashiers void, and the sale is from this cashier's open shift. */
+async function cashierMayVoid(seller: NonNullable<Awaited<ReturnType<typeof getSeller>>>, saleId: number) {
+  if (!seller.shiftId) return false;
+  const [shop] = await db.select({ ok: schema.shops.cashierCanVoid }).from(schema.shops).where(eq(schema.shops.id, seller.shopId));
+  if (!shop?.ok) return false;
+  const [sale] = await db
+    .select({ id: schema.sales.id })
+    .from(schema.sales)
+    .where(and(eq(schema.sales.id, saleId), eq(schema.sales.shopId, seller.shopId), eq(schema.sales.shiftId, seller.shiftId)));
+  return Boolean(sale);
+}
+
+/** Voids a sale from the till. Needs the owner, a manager, a manager's PIN, or a cashier when the shop allows it. */
 export async function voidFromTill(input: { saleId: number; reason: string; managerPin?: string }) {
   const seller = await getSeller();
   if (!seller) return LOCKED;
@@ -136,6 +193,7 @@ export async function voidFromTill(input: { saleId: number; reason: string; mana
   if (reason.length < 3) return { ok: false as const, error: "Say why the sale is being voided" };
 
   let approver = seller.role === "owner" || seller.role === "manager" ? seller.name : null;
+  if (!approver && !input.managerPin && (await cashierMayVoid(seller, input.saleId))) approver = seller.name;
   if (!approver) {
     const managers = await db
       .select()
@@ -147,7 +205,7 @@ export async function voidFromTill(input: { saleId: number; reason: string; mana
     if (!approver) return { ok: false as const, error: "A manager's PIN is needed to void a sale" };
   }
   return run(async () => {
-    await voidSale(seller.shopId, input.saleId, approver!, `${reason} (asked by ${seller.name})`);
+    await voidSale(seller.shopId, input.saleId, approver!, approver === seller.name ? reason : `${reason} (asked by ${seller.name})`);
     after(() => submitCreditNoteToEtims(input.saleId));
     return { ok: true as const };
   });
@@ -159,6 +217,7 @@ export async function syncOfflineSales(
 ) {
   const seller = await getSeller();
   if (!seller) return { ok: false as const, error: LOCKED.error, synced: [] as string[] };
+  if (!seller.shiftId) return { ok: false as const, error: NO_SHIFT.error, synced: [] as string[] };
   const synced: string[] = [];
   const failed: { clientId: string; error: string }[] = [];
   for (const s of sales.slice(0, 200)) {
@@ -196,7 +255,12 @@ export async function recentSales() {
       createdAt: schema.sales.createdAt,
     })
     .from(schema.sales)
-    .where(eq(schema.sales.shopId, seller.shopId))
+    .where(
+      // Cashiers see only the sales from their own open shift.
+      seller.role === "cashier"
+        ? and(eq(schema.sales.shopId, seller.shopId), eq(schema.sales.shiftId, seller.shiftId ?? -1))
+        : eq(schema.sales.shopId, seller.shopId),
+    )
     .orderBy(desc(schema.sales.id))
     .limit(15);
   return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));

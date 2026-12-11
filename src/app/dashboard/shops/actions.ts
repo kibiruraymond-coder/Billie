@@ -16,6 +16,7 @@ function fields(fd: FormData) {
     phone: str(fd, "phone") || null,
     kraPin: str(fd, "kraPin").toUpperCase() || null,
     receiptFooter: str(fd, "receiptFooter") || null,
+    cashierCanVoid: fd.get("cashierCanVoid") === "on",
   };
 }
 

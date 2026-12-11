@@ -30,7 +30,7 @@ describe.skipIf(!url)("cash sales", () => {
     await mod.changeStock({ shopId, productId: sugarId, change: 10, reason: "receive", byName: "Test" });
   });
 
-  const seller = () => ({ ownerId, shopId, staffId: null, name: "Test Owner", role: "owner" as const });
+  const seller = () => ({ ownerId, shopId, staffId: null, name: "Test Owner", role: "owner" as const, shiftId: null as number | null });
 
   it("records the sale, uses database prices and lowers stock", async () => {
     const r = await mod.createCashSale(seller(), {

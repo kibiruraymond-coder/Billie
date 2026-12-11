@@ -99,6 +99,7 @@ export async function saveSaleTx(
     receiptNo,
     staffId: seller.staffId,
     sellerName: seller.name,
+    shiftId: seller.shiftId ?? null,
     subtotalCents: totalCents,
     totalCents,
     paidCents,

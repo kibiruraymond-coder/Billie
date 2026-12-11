@@ -15,7 +15,9 @@ export default async function StaffPage() {
       <section className="card">
         <h1 className="mb-1 text-xl font-semibold">Staff</h1>
         <p className="mb-4 text-sm text-slate-500">
-          Cashiers unlock the till with a PIN. They can sell but can&apos;t change prices or see reports. You can also sell yourself without adding a staff account.
+          Cashiers unlock the till with their PIN, open it with a cash float, sell, and close it with a cash count that prints their end-of-day report.
+          They can void their own sales from the open till if you allow it in the shop settings (on by default). They can&apos;t change prices, give discounts, manage stock or products, or see profit, other cashiers&apos; sales or other days.
+          Managers can also approve voids and see all of today&apos;s sales on the till. You can also sell yourself without adding a staff account.
         </p>
         {people.length === 0 ? (
           <p className="text-sm text-slate-500">No staff yet.</p>

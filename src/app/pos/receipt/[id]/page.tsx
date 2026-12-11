@@ -15,9 +15,11 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
   if (!sale) notFound();
   const [shop] = await db.select().from(schema.shops).where(eq(schema.shops.id, sale.shopId));
 
-  // Only the shop's owner, or someone selling at that shop's till, can see it.
+  // The shop's owner and managers at its till can see any receipt; cashiers only their own.
   const [owner, seller] = await Promise.all([getOwner(), getSeller()]);
-  const allowed = owner?.id === shop.ownerId || seller?.shopId === shop.id;
+  const allowed =
+    owner?.id === shop.ownerId ||
+    (seller?.shopId === shop.id && (seller.role !== "cashier" || sale.staffId === seller.staffId));
   if (!allowed) notFound();
 
   const [items, pays] = await Promise.all([

@@ -40,6 +40,8 @@ export const shops = mysqlTable(
     kraPin: varchar("kra_pin", { length: 20 }),
     receiptFooter: varchar("receipt_footer", { length: 255 }),
     nextReceiptNo: int("next_receipt_no").notNull().default(1),
+    // When on, cashiers can void their own sales from the till without a manager's PIN.
+    cashierCanVoid: boolean("cashier_can_void").notNull().default(true),
     // M-Pesa (Daraja) settings. Secrets are stored encrypted (see src/lib/crypto.ts).
     mpesaEnabled: boolean("mpesa_enabled").notNull().default(false),
     mpesaEnv: mysqlEnum("mpesa_env", ["sandbox", "production"]).notNull().default("sandbox"),
@@ -78,6 +80,29 @@ export const staff = mysqlTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("staff_shop_idx").on(t.shopId)],
+);
+
+/**
+ * A shift: one person's time on the till, from opening it with a cash float
+ * to closing it with a cash count. staffId is null when the owner sells.
+ */
+export const shifts = mysqlTable(
+  "shifts",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    shopId: int("shop_id").notNull(),
+    staffId: int("staff_id"),
+    sellerName: varchar("seller_name", { length: 120 }).notNull(),
+    openingFloatCents: int("opening_float_cents").notNull().default(0),
+    openedAt: timestamp("opened_at").defaultNow().notNull(),
+    closedAt: timestamp("closed_at"),
+    // Filled in when the till is closed.
+    countedCashCents: int("counted_cash_cents"),
+    expectedCashCents: int("expected_cash_cents"),
+    closedBy: varchar("closed_by", { length: 120 }),
+    closeNote: varchar("close_note", { length: 255 }),
+  },
+  (t) => [index("shifts_shop_opened_idx").on(t.shopId, t.openedAt)],
 );
 
 export const categories = mysqlTable(
@@ -173,6 +198,8 @@ export const sales = mysqlTable(
     etimsAttempts: int("etims_attempts").notNull().default(0),
     // Credit note sent to KRA when a sale is voided
     etimsVoidStatus: mysqlEnum("etims_void_status", ["none", "pending", "sent", "failed"]).notNull().default("none"),
+    // The cashier's shift (open till to close till) this sale belongs to.
+    shiftId: int("shift_id"),
     // Set when a sale was made offline and synced later; stops double-saving.
     clientId: varchar("client_id", { length: 64 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -181,6 +208,7 @@ export const sales = mysqlTable(
     uniqueIndex("sales_shop_receipt_uq").on(t.shopId, t.receiptNo),
     uniqueIndex("sales_shop_client_uq").on(t.shopId, t.clientId),
     index("sales_shop_created_idx").on(t.shopId, t.createdAt),
+    index("sales_shift_idx").on(t.shiftId),
   ],
 );
 
