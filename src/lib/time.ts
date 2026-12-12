@@ -18,3 +18,7 @@ export function formatShopTime(d: Date): string {
     minute: "2-digit",
   });
 }
+
+export function formatShopDate(d: Date): string {
+  return d.toLocaleDateString("en-KE", { timeZone: "Africa/Nairobi", day: "numeric", month: "short", year: "numeric" });
+}
