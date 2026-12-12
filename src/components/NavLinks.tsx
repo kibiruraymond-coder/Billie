@@ -10,6 +10,7 @@ const links = [
   { href: "/dashboard/stock", label: "Stock" },
   { href: "/dashboard/staff", label: "Staff" },
   { href: "/dashboard/shops", label: "Shops" },
+  { href: "/dashboard/billing", label: "Billing" },
 ];
 
 export function NavLinks() {

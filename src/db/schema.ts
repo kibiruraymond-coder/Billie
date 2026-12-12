@@ -24,10 +24,60 @@ export const owners = mysqlTable(
     email: varchar("email", { length: 190 }).notNull(),
     phone: varchar("phone", { length: 20 }),
     passwordHash: varchar("password_hash", { length: 100 }).notNull(),
+    // What the owner pays Billie (see src/lib/billing.ts).
+    // none = not chosen yet, try_to_buy = cheaper first months that count toward buying.
+    plan: mysqlEnum("plan", ["none", "monthly", "try_to_buy", "owned", "free"]).notNull().default("none"),
+    // Billie works until this time, then a grace period, then the account is read-only.
+    // Null for a new account: counted from createdAt.
+    paidUntil: timestamp("paid_until"),
+    trialMonthsPaid: int("trial_months_paid").notNull().default(0),
+    // Paid on try-to-buy months, taken off the price when they buy Billie.
+    buyCreditCents: int("buy_credit_cents").notNull().default(0),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [uniqueIndex("owners_email_uq").on(t.email)],
 );
+
+/** Payments owners make to Billie itself (not their customers' payments). */
+export const billingPayments = mysqlTable(
+  "billing_payments",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    ownerId: int("owner_id").notNull(),
+    // months = subscription months, buy = buying Billie outright, year = yearly fee after buying
+    kind: mysqlEnum("kind", ["months", "buy", "year"]).notNull(),
+    units: int("units").notNull().default(1),
+    amountCents: int("amount_cents").notNull(),
+    method: mysqlEnum("method", ["mpesa", "manual"]).notNull(),
+    status: mysqlEnum("status", ["pending", "paid", "failed"]).notNull().default("pending"),
+    checkoutRequestId: varchar("checkout_request_id", { length: 80 }),
+    phone: varchar("phone", { length: 20 }),
+    mpesaCode: varchar("mpesa_code", { length: 32 }),
+    resultDesc: varchar("result_desc", { length: 255 }),
+    note: varchar("note", { length: 255 }),
+    recordedBy: varchar("recorded_by", { length: 120 }),
+    paidUntilAfter: timestamp("paid_until_after"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    paidAt: timestamp("paid_at"),
+  },
+  (t) => [
+    index("billing_owner_idx").on(t.ownerId, t.createdAt),
+    uniqueIndex("billing_checkout_uq").on(t.checkoutRequestId),
+  ],
+);
+
+/** Billie's own settings (one row, id 1): the M-Pesa account owners pay into. */
+export const platformSettings = mysqlTable("platform_settings", {
+  id: int("id").primaryKey(),
+  mpesaEnv: mysqlEnum("mpesa_env", ["sandbox", "production"]).notNull().default("sandbox"),
+  mpesaType: mysqlEnum("mpesa_type", ["paybill", "till"]).notNull().default("till"),
+  mpesaShortcode: varchar("mpesa_shortcode", { length: 20 }),
+  mpesaTillNumber: varchar("mpesa_till_number", { length: 20 }),
+  mpesaConsumerKeyEnc: text("mpesa_consumer_key_enc"),
+  mpesaConsumerSecretEnc: text("mpesa_consumer_secret_enc"),
+  mpesaPasskeyEnc: text("mpesa_passkey_enc"),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+});
 
 export const shops = mysqlTable(
   "shops",
