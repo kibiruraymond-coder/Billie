@@ -29,6 +29,7 @@ export function Till({
   cashierCanVoid,
   tillPay,
   receiptHeader,
+  billingNotice = null,
 }: {
   shopName: string;
   seller: { name: string; role: string };
@@ -37,6 +38,8 @@ export function Till({
   cashierCanVoid: boolean;
   tillPay: { number: string | null } | null;
   receiptHeader: { name: string; location: string | null; phone: string | null; kraPin: string | null; footer: string | null };
+  /** Shown above the till when the shop's Billie subscription is due or overdue. */
+  billingNotice?: string | null;
 }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [query, setQuery] = useState("");
@@ -150,6 +153,9 @@ export function Till({
         </form>
         <button type="button" onClick={() => setClosing(true)} className="rounded bg-amber-500 px-3 py-1 text-sm font-semibold text-black hover:bg-amber-400">Close till</button>
       </header>
+      {billingNotice && (
+        <div className="no-print bg-amber-100 px-4 py-1.5 text-center text-sm text-amber-900" role="status">{billingNotice}</div>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* Products */}

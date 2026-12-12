@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db, schema } from "@/db";
-import { requireOwner } from "@/lib/auth";
+import { requireWritableOwner } from "@/lib/auth";
 import { setCurrentShop } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { encrypt } from "@/lib/crypto";
@@ -23,7 +23,7 @@ function fields(fd: FormData) {
 }
 
 export async function addShop(_: FormState, fd: FormData): Promise<FormState> {
-  const owner = await requireOwner();
+  const owner = await requireWritableOwner();
   const f = fields(fd);
   if (!f.name) return { error: "Enter the shop name" };
   const [res] = await db.insert(schema.shops).values({ ownerId: owner.id, ...f });
@@ -33,7 +33,7 @@ export async function addShop(_: FormState, fd: FormData): Promise<FormState> {
 }
 
 export async function updateShop(_: FormState, fd: FormData): Promise<FormState> {
-  const owner = await requireOwner();
+  const owner = await requireWritableOwner();
   const f = fields(fd);
   if (!f.name) return { error: "Enter the shop name" };
   if (f.kraPin && !/^[AP]\d{9}[A-Z]$/.test(f.kraPin)) return { error: "KRA PIN looks wrong. It should look like A123456789B." };
@@ -46,7 +46,7 @@ export async function updateShop(_: FormState, fd: FormData): Promise<FormState>
 }
 
 export async function updateMpesa(_: FormState, fd: FormData): Promise<FormState> {
-  const owner = await requireOwner();
+  const owner = await requireWritableOwner();
   const id = Number(fd.get("id"));
   const [shop] = await db.select().from(schema.shops).where(and(eq(schema.shops.id, id), eq(schema.shops.ownerId, owner.id)));
   if (!shop) return { error: "Shop not found" };
@@ -86,7 +86,7 @@ export async function updateMpesa(_: FormState, fd: FormData): Promise<FormState
 }
 
 export async function updateEtims(_: FormState, fd: FormData): Promise<FormState> {
-  const owner = await requireOwner();
+  const owner = await requireWritableOwner();
   const id = Number(fd.get("id"));
   const [shop] = await db.select().from(schema.shops).where(and(eq(schema.shops.id, id), eq(schema.shops.ownerId, owner.id)));
   if (!shop) return { error: "Shop not found" };
@@ -128,7 +128,7 @@ export async function updateEtims(_: FormState, fd: FormData): Promise<FormState
 
 /** Gives Safaricom Billie's address for payments made straight to the till (C2B). */
 export async function registerTillPaymentsAction(_: FormState, fd: FormData): Promise<FormState> {
-  const owner = await requireOwner();
+  const owner = await requireWritableOwner();
   const id = Number(fd.get("id"));
   const [shop] = await db.select().from(schema.shops).where(and(eq(schema.shops.id, id), eq(schema.shops.ownerId, owner.id)));
   if (!shop) return { error: "Shop not found" };

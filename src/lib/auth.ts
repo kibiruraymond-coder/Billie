@@ -1,9 +1,10 @@
 import "server-only";
 import { cache } from "react";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getOpenShift } from "./shifts";
+import { getOwnerAccess, isAdminEmail } from "./billing-store";
 import { getOwnerSession, getStaffSession, getTillSession } from "./session";
 
 export const getOwner = cache(async () => {
@@ -17,6 +18,28 @@ export const getOwner = cache(async () => {
 export async function requireOwner() {
   const owner = await getOwner();
   if (!owner) redirect("/login");
+  return owner;
+}
+
+/**
+ * For back-office actions that change something: an unpaid account past its grace
+ * period is read-only, so send the owner to the billing page instead.
+ */
+export async function requireWritableOwner() {
+  const owner = await requireOwner();
+  await assertWritable(owner.id);
+  return owner;
+}
+
+export async function assertWritable(ownerId: number) {
+  const a = await getOwnerAccess(ownerId);
+  if (a && !a.canUse) redirect("/dashboard/billing?locked=1");
+}
+
+/** Billie's own admin (Kibiru). Anyone else gets a 404. */
+export async function requireAdmin() {
+  const owner = await getOwner();
+  if (!owner || !isAdminEmail(owner.email)) notFound();
   return owner;
 }
 

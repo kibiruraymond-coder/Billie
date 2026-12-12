@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { requireOwner } from "@/lib/auth";
+import { assertWritable, requireWritableOwner } from "@/lib/auth";
 import { getBackOffice } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { toCents } from "@/lib/money";
@@ -55,6 +55,7 @@ async function barcodeTaken(ownerId: number, barcode: string | undefined, except
 
 export async function createProduct(_: FormState, fd: FormData): Promise<FormState> {
   const { owner, shop } = await getBackOffice();
+  await assertWritable(owner.id);
   const parsed = readProduct(fd);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const d = parsed.data;
@@ -92,7 +93,7 @@ export async function createProduct(_: FormState, fd: FormData): Promise<FormSta
 }
 
 export async function updateProduct(_: FormState, fd: FormData): Promise<FormState> {
-  const owner = await requireOwner();
+  const owner = await requireWritableOwner();
   const id = Number(fd.get("id"));
   const parsed = readProduct(fd);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
@@ -122,6 +123,7 @@ export async function updateProduct(_: FormState, fd: FormData): Promise<FormSta
  */
 export async function importProducts(_: FormState, fd: FormData): Promise<FormState> {
   const { owner, shop } = await getBackOffice();
+  await assertWritable(owner.id);
   const text = str(fd, "rows");
   const rows = text.split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
   let added = 0;

@@ -2,6 +2,7 @@
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db, schema } from "@/db";
+import { assertWritable } from "@/lib/auth";
 import { getBackOffice } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { changeStock } from "@/lib/sales";
@@ -16,6 +17,7 @@ async function ownedProduct(ownerId: number, productId: number) {
 
 export async function adjustStock(_: FormState, fd: FormData): Promise<FormState> {
   const { owner, shop } = await getBackOffice();
+  await assertWritable(owner.id);
   const product = await ownedProduct(owner.id, Number(fd.get("productId")));
   if (!product) return { error: "Choose a product" };
   const mode = str(fd, "mode");
@@ -42,6 +44,7 @@ export async function adjustStock(_: FormState, fd: FormData): Promise<FormState
 
 export async function setLowLevel(fd: FormData) {
   const { owner, shop } = await getBackOffice();
+  await assertWritable(owner.id);
   const product = await ownedProduct(owner.id, Number(fd.get("productId")));
   const level = Number(fd.get("level"));
   if (!product || !(level >= 0)) return;

@@ -13,6 +13,7 @@ import { checkMpesaPayment, startMpesaPayment, type MpesaStatus } from "@/lib/mp
 import { normaliseKenyanPhone } from "@/lib/phone";
 import { closeShift, openShift } from "@/lib/shifts";
 import { saleFromTillPayment, unclaimedTillPayments } from "@/lib/till-payments";
+import { lockedMessage } from "@/lib/billing-store";
 
 export async function setupTill(fd: FormData) {
   const owner = await requireOwner();
@@ -101,6 +102,8 @@ async function sellerWithShift() {
 export async function openTill(_: FormState, fd: FormData): Promise<FormState> {
   const seller = await getSeller();
   if (!seller) redirect("/pos");
+  const unpaid = await lockedMessage(seller.ownerId);
+  if (unpaid) return { error: unpaid };
   const float = Number(str(fd, "float").replace(/,/g, "") || "0");
   if (!Number.isFinite(float) || float < 0) return { error: "Enter the cash in the drawer in shillings (0 if none)" };
   try {
@@ -133,6 +136,8 @@ export async function completeCashSale(input: { lines: Lines; cashTenderedCents:
   const seller = await getSeller();
   if (!seller) return LOCKED;
   if (!seller.shiftId) return NO_SHIFT;
+  const unpaid = await lockedMessage(seller.ownerId);
+  if (unpaid) return { ok: false as const, error: unpaid };
   return run(async () => {
     const r = await createSale(seller, {
       lines: input.lines,
@@ -148,6 +153,8 @@ export async function completeManualMpesaSale(input: { lines: Lines; code: strin
   const seller = await getSeller();
   if (!seller) return LOCKED;
   if (!seller.shiftId) return NO_SHIFT;
+  const unpaid = await lockedMessage(seller.ownerId);
+  if (unpaid) return { ok: false as const, error: unpaid };
   const code = input.code.trim().toUpperCase();
   if (!/^[A-Z0-9]{10}$/.test(code)) return { ok: false, error: "An M-Pesa code has 10 letters and numbers, like TLK2AB3CDE" };
   return run(async () => {
@@ -161,6 +168,8 @@ export async function startMpesa(input: { lines: Lines; phone: string }) {
   const seller = await getSeller();
   if (!seller) return LOCKED;
   if (!seller.shiftId) return NO_SHIFT;
+  const unpaid = await lockedMessage(seller.ownerId);
+  if (unpaid) return { ok: false as const, error: unpaid };
   const phone = normaliseKenyanPhone(input.phone);
   if (!phone) return { ok: false as const, error: "Enter a Safaricom number like 0712 345 678" };
   return run(async () => ({ ok: true as const, ...(await startMpesaPayment(seller, input.lines, phone)) }));
@@ -198,6 +207,8 @@ export async function completeTillPaymentSale(input: { lines: Lines; paymentId: 
   const seller = await getSeller();
   if (!seller) return LOCKED;
   if (!seller.shiftId) return NO_SHIFT;
+  const unpaid = await lockedMessage(seller.ownerId);
+  if (unpaid) return { ok: false as const, error: unpaid };
   return run(async () => {
     const r = await saleFromTillPayment(seller, input.lines, Number(input.paymentId));
     reportToKra(r.saleId, seller.shopId);
@@ -209,6 +220,8 @@ export async function completeTillPaymentSale(input: { lines: Lines; paymentId: 
 export async function voidFromTill(input: { saleId: number; reason: string; managerPin?: string }) {
   const seller = await getSeller();
   if (!seller) return LOCKED;
+  const unpaid = await lockedMessage(seller.ownerId);
+  if (unpaid) return { ok: false as const, error: unpaid };
   const reason = input.reason.trim();
   if (reason.length < 3) return { ok: false as const, error: "Say why the sale is being voided" };
 

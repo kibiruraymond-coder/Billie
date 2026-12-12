@@ -9,6 +9,8 @@ import { OpenTill } from "@/components/pos/OpenTill";
 import { after } from "next/server";
 import { retryEtims } from "@/lib/etims-sync";
 import { setupTill } from "./actions";
+import { getOwnerAccess } from "@/lib/billing-store";
+import { formatShopDate } from "@/lib/time";
 
 export default async function PosPage() {
   const till = await getTillSession();
@@ -47,6 +49,24 @@ export default async function PosPage() {
       </Centered>
     );
   }
+
+  // The owner hasn't paid Billie and the grace period is over: no selling.
+  const billing = await getOwnerAccess(shop.ownerId);
+  if (billing && !billing.canUse) {
+    return (
+      <Centered>
+        <h1 className="text-xl font-semibold">Billie is paused for {shop.name}</h1>
+        <p className="mt-2 text-sm text-slate-600">
+          The Billie subscription for this shop has not been paid. The owner can pay from the dashboard under Billing, and selling starts again straight away.
+        </p>
+        <Link href="/dashboard/billing" className="btn-primary mt-4">Owner: pay now</Link>
+      </Centered>
+    );
+  }
+  const billingNotice =
+    billing?.state === "grace"
+      ? `Billie payment is overdue. Selling stops on ${formatShopDate(billing.lockAt)} unless the owner pays.`
+      : null;
 
   const seller = await getSeller();
 
@@ -91,6 +111,7 @@ export default async function PosPage() {
       mpesaEnabled={shop.mpesaEnabled}
       cashierCanVoid={shop.cashierCanVoid}
       tillPay={shop.c2bRegisteredAt ? { number: shop.mpesaType === "till" ? shop.mpesaTillNumber || shop.mpesaShortcode : shop.mpesaShortcode } : null}
+      billingNotice={billingNotice}
       receiptHeader={{ name: shop.name, location: shop.location, phone: shop.phone, kraPin: shop.kraPin, footer: shop.receiptFooter }}
     />
   );
