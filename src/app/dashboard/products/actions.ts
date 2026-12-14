@@ -9,6 +9,7 @@ import { getBackOffice } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { toCents } from "@/lib/money";
 import { changeStock } from "@/lib/sales";
+import { deleteProducts } from "@/lib/products";
 
 const productSchema = z.object({
   name: z.string().min(1, "Enter the product name").max(160),
@@ -159,4 +160,17 @@ export async function importProducts(_: FormState, fd: FormData): Promise<FormSt
   revalidatePath("/dashboard/products");
   if (problems.length) return { error: `Added ${added}. Skipped: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? "…" : ""}` };
   return { ok: `Added ${added} products` };
+}
+
+/** Deletes the ticked products (or the one product on its edit page). */
+export async function deleteProductsAction(_: FormState, fd: FormData): Promise<FormState> {
+  const owner = await requireWritableOwner();
+  const ids = fd.getAll("ids").map(Number);
+  if (!ids.length) return { error: "Tick the products to delete first" };
+  const { removed, archived } = await deleteProducts(owner.id, ids);
+  revalidatePath("/dashboard/products");
+  revalidatePath("/dashboard/stock");
+  const n = removed + archived;
+  if (fd.get("from") === "edit") redirect("/dashboard/products");
+  return n ? { ok: `Deleted ${n} product${n === 1 ? "" : "s"}` } : { error: "Nothing was deleted" };
 }

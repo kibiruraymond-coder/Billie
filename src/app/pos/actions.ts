@@ -87,6 +87,12 @@ async function run<T>(fn: () => Promise<T>): Promise<T | { ok: false; error: str
   }
 }
 
+/** The cash part of a split payment, in whole cents (0 when not split). */
+function cashPart(v: unknown) {
+  const n = Math.round(Number(v) || 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 const LOCKED = { ok: false as const, error: "The till is locked. Enter your PIN again." };
 const NO_SHIFT = { ok: false as const, error: "Open the till first (reload the page)." };
 
@@ -149,7 +155,7 @@ export async function completeCashSale(input: { lines: Lines; cashTenderedCents:
 }
 
 /** The customer paid to the till/paybill themselves; the cashier types the M-Pesa code. */
-export async function completeManualMpesaSale(input: { lines: Lines; code: string }): Promise<SaleResult> {
+export async function completeManualMpesaSale(input: { lines: Lines; code: string; cashCents?: number }): Promise<SaleResult> {
   const seller = await getSeller();
   if (!seller) return LOCKED;
   if (!seller.shiftId) return NO_SHIFT;
@@ -158,13 +164,16 @@ export async function completeManualMpesaSale(input: { lines: Lines; code: strin
   const code = input.code.trim().toUpperCase();
   if (!/^[A-Z0-9]{10}$/.test(code)) return { ok: false, error: "An M-Pesa code has 10 letters and numbers, like TLK2AB3CDE" };
   return run(async () => {
-    const r = await createSale(seller, { lines: input.lines, payment: { method: "mpesa", reference: code, manual: true } });
+    const r = await createSale(seller, {
+      lines: input.lines,
+      payment: { method: "mpesa", reference: code, manual: true, cashCents: cashPart(input.cashCents) },
+    });
     reportToKra(r.saleId, seller.shopId);
     return { ok: true as const, ...r };
   });
 }
 
-export async function startMpesa(input: { lines: Lines; phone: string }) {
+export async function startMpesa(input: { lines: Lines; phone: string; cashCents?: number }) {
   const seller = await getSeller();
   if (!seller) return LOCKED;
   if (!seller.shiftId) return NO_SHIFT;
@@ -172,7 +181,7 @@ export async function startMpesa(input: { lines: Lines; phone: string }) {
   if (unpaid) return { ok: false as const, error: unpaid };
   const phone = normaliseKenyanPhone(input.phone);
   if (!phone) return { ok: false as const, error: "Enter a Safaricom number like 0712 345 678" };
-  return run(async () => ({ ok: true as const, ...(await startMpesaPayment(seller, input.lines, phone)) }));
+  return run(async () => ({ ok: true as const, ...(await startMpesaPayment(seller, input.lines, phone, cashPart(input.cashCents))) }));
 }
 
 export async function checkMpesa(requestId: number): Promise<MpesaStatus> {
@@ -203,14 +212,14 @@ export async function tillPayments() {
 }
 
 /** The customer paid to the till themselves; the cashier picks their payment from the list. */
-export async function completeTillPaymentSale(input: { lines: Lines; paymentId: number }) {
+export async function completeTillPaymentSale(input: { lines: Lines; paymentId: number; cashCents?: number }) {
   const seller = await getSeller();
   if (!seller) return LOCKED;
   if (!seller.shiftId) return NO_SHIFT;
   const unpaid = await lockedMessage(seller.ownerId);
   if (unpaid) return { ok: false as const, error: unpaid };
   return run(async () => {
-    const r = await saleFromTillPayment(seller, input.lines, Number(input.paymentId));
+    const r = await saleFromTillPayment(seller, input.lines, Number(input.paymentId), cashPart(input.cashCents));
     reportToKra(r.saleId, seller.shopId);
     return { ok: true as const, ...r };
   });
@@ -246,7 +255,7 @@ export async function voidFromTill(input: { saleId: number; reason: string; mana
 
 /** Sales made while the till was offline, sent when the connection comes back. */
 export async function syncOfflineSales(
-  sales: { clientId: string; createdAt: string; lines: (Lines[number] & { unitPriceCents: number })[]; payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string } }[],
+  sales: { clientId: string; createdAt: string; lines: (Lines[number] & { unitPriceCents: number })[]; payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string; cashCents?: number } }[],
 ) {
   const seller = await getSeller();
   if (!seller) return { ok: false as const, error: LOCKED.error, synced: [] as string[] };
@@ -264,7 +273,12 @@ export async function syncOfflineSales(
         payment:
           s.payment.method === "cash"
             ? { method: "cash", tenderedCents: Math.round(Number(s.payment.tenderedCents)) }
-            : { method: "mpesa", reference: String(s.payment.code).toUpperCase().slice(0, 20), manual: true },
+            : {
+                method: "mpesa",
+                reference: String(s.payment.code).toUpperCase().slice(0, 20),
+                manual: true,
+                cashCents: cashPart(s.payment.cashCents),
+              },
       });
       return { ok: true as const };
     });

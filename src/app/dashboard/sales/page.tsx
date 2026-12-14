@@ -25,7 +25,12 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
   const pays = rows.length
     ? await db.select({ saleId: schema.payments.saleId, method: schema.payments.method }).from(schema.payments).where(inArray(schema.payments.saleId, rows.map((r) => r.id)))
     : [];
-  const payBy = new Map(pays.map((p) => [p.saleId, p.method]));
+  const payBy = new Map<number, string>();
+  for (const p of pays) {
+    const label = p.method === "mpesa" ? "M-Pesa" : "Cash";
+    const had = payBy.get(p.saleId);
+    payBy.set(p.saleId, had && had !== label ? "Cash + M-Pesa" : label);
+  }
 
   return (
     <section className="card overflow-x-auto">
@@ -61,7 +66,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
               </td>
               <td>{formatShopTime(s.createdAt)}</td>
               <td>{s.sellerName}</td>
-              <td>{payBy.get(s.id) === "mpesa" ? "M-Pesa" : "Cash"}</td>
+              <td>{payBy.get(s.id) ?? "Cash"}</td>
               {shop.etimsEnabled && (
                 <td className={s.etimsStatus === "failed" ? "text-red-700" : s.etimsStatus === "pending" ? "text-amber-700" : "text-teal-700"} title={s.etimsError ?? undefined}>
                   {{ none: "", pending: "Waiting", sent: "Sent", failed: "Not sent" }[s.etimsStatus]}

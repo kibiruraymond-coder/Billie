@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getOwnedShop, getOwner, getOwnerShops, getSeller } from "@/lib/auth";
 import { getTillSession } from "@/lib/session";
@@ -96,18 +96,19 @@ export default async function PosPage() {
       unit: schema.products.unit,
       category: schema.categories.name,
       stock: schema.stock.quantity,
+      low: schema.stock.lowStockLevel,
     })
     .from(schema.products)
     .leftJoin(schema.categories, eq(schema.categories.id, schema.products.categoryId))
     .leftJoin(schema.stock, and(eq(schema.stock.productId, schema.products.id), eq(schema.stock.shopId, shop.id)))
-    .where(and(eq(schema.products.ownerId, shop.ownerId), eq(schema.products.active, true)))
+    .where(and(eq(schema.products.ownerId, shop.ownerId), eq(schema.products.active, true), isNull(schema.products.deletedAt)))
     .orderBy(schema.products.name);
 
   return (
     <Till
       shopName={shop.name}
       seller={{ name: seller.name, role: seller.role }}
-      products={products.map((p) => ({ ...p, stock: p.stock === null ? null : Number(p.stock) }))}
+      products={products.map((p) => ({ ...p, stock: p.stock === null ? null : Number(p.stock), low: Number(p.low ?? 0) }))}
       mpesaEnabled={shop.mpesaEnabled}
       cashierCanVoid={shop.cashierCanVoid}
       tillPay={shop.c2bRegisteredAt ? { number: shop.mpesaType === "till" ? shop.mpesaTillNumber || shop.mpesaShortcode : shop.mpesaShortcode } : null}

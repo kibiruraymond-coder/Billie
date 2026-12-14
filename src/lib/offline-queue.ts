@@ -4,7 +4,7 @@ export type OfflineSale = {
   createdAt: string;
   lines: { productId: number; quantity: number; unitPriceCents: number; name: string }[];
   totalCents: number;
-  payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string };
+  payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string; cashCents?: number };
 };
 
 const KEY = "billie_offline_sales";

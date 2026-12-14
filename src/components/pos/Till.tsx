@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { lockTill, syncOfflineSales } from "@/app/pos/actions";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lockTill, syncOfflineSales, tillPayments } from "@/app/pos/actions";
+import { announcePayment, isSoundOn, markHeard, setSoundOn, subscribeSound } from "@/lib/chime";
 import { addToCart, cartTotal, setQuantity, type CartLine } from "@/lib/cart";
 import { formatKes, lineTotal } from "@/lib/money";
 import { parkFailed, readQueue, removeFromQueue } from "@/lib/offline-queue";
@@ -10,6 +11,7 @@ import { PayDialog, type Done } from "./PayDialog";
 import { RecentSales } from "./RecentSales";
 import { DoneDialog } from "./DoneDialog";
 import { CloseTill } from "./CloseTill";
+import { StockList } from "./StockList";
 
 type Product = {
   id: number;
@@ -19,6 +21,8 @@ type Product = {
   unit: "piece" | "kg" | "litre" | "pack";
   category: string | null;
   stock: number | null;
+  /** Low stock warning level set by the owner. */
+  low: number;
 };
 
 export function Till({
@@ -52,6 +56,41 @@ export function Till({
   const [closing, setClosing] = useState(false);
   const [queued, setQueued] = useState(0);
   const [online, setOnline] = useState(true);
+  const [showStock, setShowStock] = useState(false);
+  const sound = useSyncExternalStore(subscribeSound, isSoundOn, () => true);
+  const [arrived, setArrived] = useState<string | null>(null);
+
+  // Payments made straight to the till: chime as soon as one arrives, whatever screen is open.
+  useEffect(() => {
+    if (!tillPay) return;
+    let alive = true;
+    let first = true;
+    let hide: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const rows = await tillPayments();
+        if (!alive) return;
+        if (first) {
+          // Payments from before the till was opened: no sound.
+          markHeard(rows.map((r) => `c2b:${r.id}`));
+          first = false;
+          return;
+        }
+        for (const r of [...rows].reverse()) {
+          if (announcePayment(`c2b:${r.id}`)) {
+            setArrived(`${formatKes(r.amountCents)} received${r.payerName ? ` from ${r.payerName}` : ""}`);
+            clearTimeout(hide);
+            hide = setTimeout(() => setArrived(null), 8000);
+          }
+        }
+      } catch {
+        // offline: try again later
+      }
+    };
+    check();
+    const t = setInterval(check, 5000);
+    return () => { alive = false; clearInterval(t); clearTimeout(hide); };
+  }, [tillPay]);
 
   // Send sales made offline as soon as the connection is back.
   const sync = useCallback(async () => {
@@ -144,6 +183,16 @@ export function Till({
         {!online && <span className="rounded bg-amber-500 px-2 py-0.5 text-xs font-semibold text-black">Offline</span>}
         {queued > 0 && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">{queued} sale{queued > 1 ? "s" : ""} waiting to sync</span>}
         <span className="ml-auto text-sm">Selling: <b>{seller.name}</b></span>
+        <button
+          type="button"
+          onClick={() => setSoundOn(!sound)}
+          className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600"
+          title="Play a sound when an M-Pesa payment arrives"
+          aria-pressed={sound}
+        >
+          {sound ? "🔔 Sound on" : "🔕 Sound off"}
+        </button>
+        <button type="button" onClick={() => setShowStock(true)} className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600">Stock</button>
         <button type="button" onClick={() => setShowRecent(true)} className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600">Recent</button>
         {seller.role === "owner" && (
           <Link href="/dashboard" className="rounded bg-teal-700 px-3 py-1 text-sm hover:bg-teal-600">Dashboard</Link>
@@ -153,6 +202,11 @@ export function Till({
         </form>
         <button type="button" onClick={() => setClosing(true)} className="rounded bg-amber-500 px-3 py-1 text-sm font-semibold text-black hover:bg-amber-400">Close till</button>
       </header>
+      {arrived && (
+        <div className="no-print bg-teal-600 px-4 py-1.5 text-center text-sm font-semibold text-white" role="status">
+          M-Pesa: {arrived}
+        </div>
+      )}
       {billingNotice && (
         <div className="no-print bg-amber-100 px-4 py-1.5 text-center text-sm text-amber-900" role="status">{billingNotice}</div>
       )}
@@ -276,6 +330,7 @@ export function Till({
         />
       )}
       {done && <DoneDialog result={done} cart={lastCart} seller={seller.name} header={receiptHeader} onNext={newSale} />}
+      {showStock && <StockList products={products} onClose={() => { setShowStock(false); searchRef.current?.focus(); }} />}
       {closing && <CloseTill queued={queued} onCancel={() => setClosing(false)} />}
       {showRecent && <RecentSales canVoid={seller.role !== "cashier" || cashierCanVoid} onClose={() => { setShowRecent(false); router.refresh(); }} />}
     </div>

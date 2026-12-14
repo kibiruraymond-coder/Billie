@@ -4,6 +4,7 @@ import { checkMpesa, completeCashSale, completeManualMpesaSale, completeTillPaym
 import type { CartLine } from "@/lib/cart";
 import { formatKes, toCents } from "@/lib/money";
 import { addToQueue, isNetworkError, newClientId } from "@/lib/offline-queue";
+import { announcePayment } from "@/lib/chime";
 
 export type Done = {
   saleId: number | null; // null when saved offline
@@ -13,6 +14,8 @@ export type Done = {
   method: "cash" | "mpesa";
   mpesaCode?: string | null;
   payerName?: string | null;
+  /** Cash part of a split payment (the rest was M-Pesa). */
+  cashCents?: number;
   offline?: boolean;
 };
 
@@ -34,11 +37,22 @@ export function PayDialog({
   onCancel: () => void;
   onDone: (d: Done) => void;
 }) {
-  const [tab, setTab] = useState<Tab>(mpesaEnabled ? "cash" : "cash");
+  const [tab, setTab] = useState<Tab>("cash");
   const [error, setError] = useState<string | null>(null);
+  // Split payment: the cash the customer gave first. M-Pesa pays the rest.
+  const [cashPart, setCashPart] = useState(0);
   const lines = cart.map((l) => ({ productId: l.productId, quantity: l.quantity }));
+  const split = cashPart > 0;
+  // What M-Pesa has to cover: the whole total, or what's left after the cash.
+  const mpesaCents = totalCents - cashPart;
 
-  function saveOffline(payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string }) {
+  function startSplit(cash: number) {
+    setCashPart(cash);
+    setError(null);
+    setTab(mpesaEnabled ? "prompt" : tillPay ? "till" : "code");
+  }
+
+  function saveOffline(payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string; cashCents?: number }) {
     addToQueue({
       clientId: newClientId(),
       createdAt: new Date().toISOString(),
@@ -53,6 +67,7 @@ export function PayDialog({
       changeCents: payment.method === "cash" ? payment.tenderedCents - totalCents : 0,
       method: payment.method,
       mpesaCode: payment.method === "mpesa" ? payment.code : null,
+      cashCents: payment.method === "mpesa" ? payment.cashCents : undefined,
       offline: true,
     });
   }
@@ -64,15 +79,27 @@ export function PayDialog({
           <h2 className="text-lg font-semibold">Take payment</h2>
           <span className="text-2xl font-bold">{formatKes(totalCents)}</span>
         </div>
-        <div className={`mt-4 grid ${tillPay ? "grid-cols-4" : "grid-cols-3"} gap-1 rounded-lg bg-slate-100 p-1 text-sm`} role="tablist">
-          <TabBtn active={tab === "cash"} onClick={() => { setTab("cash"); setError(null); }}>Cash</TabBtn>
+        {split && (
+          <div className="mt-3 flex items-center gap-2 rounded-lg bg-teal-50 p-3 text-sm text-teal-900">
+            <div className="flex-1">
+              Cash received: <b>{formatKes(cashPart)}</b>
+              <br />
+              Left to pay by M-Pesa: <b className="text-lg">{formatKes(Math.ceil(mpesaCents / 100) * 100)}</b>
+            </div>
+            <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={() => { setCashPart(0); setTab("cash"); setError(null); }}>
+              Change cash
+            </button>
+          </div>
+        )}
+        <div className={`mt-4 grid ${{ 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-4" }[(tillPay ? 4 : 3) - (split ? 1 : 0)]} gap-1 rounded-lg bg-slate-100 p-1 text-sm`} role="tablist">
+          {!split && <TabBtn active={tab === "cash"} onClick={() => { setTab("cash"); setError(null); }}>Cash</TabBtn>}
           <TabBtn active={tab === "prompt"} onClick={() => { setTab("prompt"); setError(null); }}>M-Pesa prompt</TabBtn>
           {tillPay && <TabBtn active={tab === "till"} onClick={() => { setTab("till"); setError(null); }}>Paid to till</TabBtn>}
           <TabBtn active={tab === "code"} onClick={() => { setTab("code"); setError(null); }}>M-Pesa code</TabBtn>
         </div>
 
         {tab === "cash" && (
-          <CashPay totalCents={totalCents} onCancel={onCancel} setError={setError} pay={async (tendered) => {
+          <CashPay totalCents={totalCents} onCancel={onCancel} setError={setError} onSplit={startSplit} pay={async (tendered) => {
             try {
               const r = await completeCashSale({ lines, cashTenderedCents: tendered });
               if (r.ok) onDone({ ...r, method: "cash" });
@@ -85,7 +112,7 @@ export function PayDialog({
         )}
         {tab === "prompt" && (
           mpesaEnabled ? (
-            <PromptPay totalCents={totalCents} lines={lines} onCancel={onCancel} setError={setError} onPaid={onDone} />
+            <PromptPay totalCents={mpesaCents} cashCents={cashPart} lines={lines} onCancel={onCancel} setError={setError} onPaid={onDone} />
           ) : (
             <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
               M-Pesa prompts are not set up for this shop. The owner can add them in Shop settings. Meanwhile, use the M-Pesa code tab.
@@ -93,10 +120,10 @@ export function PayDialog({
           )
         )}
         {tab === "till" && tillPay && (
-          <TillPay totalCents={totalCents} tillNumber={tillPay.number} onCancel={onCancel} pay={async (paymentId) => {
+          <TillPay totalCents={mpesaCents} tillNumber={tillPay.number} onCancel={onCancel} pay={async (paymentId) => {
             try {
-              const r = await completeTillPaymentSale({ lines, paymentId });
-              if (r.ok) onDone({ saleId: r.saleId, receiptNo: r.receiptNo, totalCents: r.totalCents, changeCents: 0, method: "mpesa", mpesaCode: r.mpesaCode, payerName: r.payerName });
+              const r = await completeTillPaymentSale({ lines, paymentId, cashCents: cashPart });
+              if (r.ok) onDone({ saleId: r.saleId, receiptNo: r.receiptNo, totalCents: r.totalCents, changeCents: 0, method: "mpesa", mpesaCode: r.mpesaCode, payerName: r.payerName, cashCents: cashPart });
               else setError(r.error);
             } catch {
               setError("No internet connection. Check the customer's M-Pesa message and use the M-Pesa code tab.");
@@ -104,13 +131,13 @@ export function PayDialog({
           }} />
         )}
         {tab === "code" && (
-          <CodePay totalCents={totalCents} onCancel={onCancel} pay={async (code) => {
+          <CodePay totalCents={mpesaCents} onCancel={onCancel} pay={async (code) => {
             try {
-              const r = await completeManualMpesaSale({ lines, code });
-              if (r.ok) onDone({ ...r, method: "mpesa", mpesaCode: code.toUpperCase() });
+              const r = await completeManualMpesaSale({ lines, code, cashCents: cashPart });
+              if (r.ok) onDone({ ...r, method: "mpesa", mpesaCode: code.toUpperCase(), cashCents: cashPart });
               else setError(r.error);
             } catch (e) {
-              if (isNetworkError(e)) saveOffline({ method: "mpesa", code: code.toUpperCase() });
+              if (isNetworkError(e)) saveOffline({ method: "mpesa", code: code.toUpperCase(), cashCents: cashPart || undefined });
               else setError("The sale could not be saved. Try again.");
             }
           }} />
@@ -122,7 +149,20 @@ export function PayDialog({
   );
 }
 
-function CashPay({ totalCents, pay, onCancel, setError }: { totalCents: number; pay: (t: number) => Promise<void>; onCancel: () => void; setError: (e: string | null) => void }) {
+function CashPay({
+  totalCents,
+  pay,
+  onCancel,
+  setError,
+  onSplit,
+}: {
+  totalCents: number;
+  pay: (t: number) => Promise<void>;
+  onCancel: () => void;
+  setError: (e: string | null) => void;
+  /** The customer has less cash than the total and pays the rest by M-Pesa. */
+  onSplit: (cashCents: number) => void;
+}) {
   const [given, setGiven] = useState("");
   const [pending, start] = useTransition();
   const givenCents = given ? toCents(given) : totalCents;
@@ -162,6 +202,11 @@ function CashPay({ totalCents, pay, onCancel, setError }: { totalCents: number; 
           <div className="font-semibold text-red-700">{formatKes(-change)} short</div>
         )}
       </div>
+      {change < 0 && givenCents > 0 && (
+        <button type="button" className="btn-primary mt-2 w-full py-3" disabled={pending} onClick={() => onSplit(givenCents)}>
+          Pay the other {formatKes(Math.ceil(-change / 100) * 100)} by M-Pesa
+        </button>
+      )}
       <Actions onCancel={onCancel} pending={pending} disabled={change < 0} onGo={go} label="Complete sale" />
     </>
   );
@@ -169,12 +214,15 @@ function CashPay({ totalCents, pay, onCancel, setError }: { totalCents: number; 
 
 function PromptPay({
   totalCents,
+  cashCents,
   lines,
   onCancel,
   setError,
   onPaid,
 }: {
+  /** What M-Pesa must cover (the whole total, or what's left after cash). */
   totalCents: number;
+  cashCents: number;
   lines: { productId: number; quantity: number }[];
   onCancel: () => void;
   setError: (e: string | null) => void;
@@ -195,7 +243,8 @@ function PromptPay({
         const s = await checkMpesa(requestId);
         if (s.status === "paid") {
           clearInterval(timer.current!);
-          onPaid({ saleId: s.saleId, receiptNo: s.receiptNo, totalCents: s.totalCents, changeCents: 0, method: "mpesa", mpesaCode: s.mpesaCode });
+          announcePayment(`stk:${requestId}`);
+          onPaid({ saleId: s.saleId, receiptNo: s.receiptNo, totalCents: s.totalCents, changeCents: 0, method: "mpesa", mpesaCode: s.mpesaCode, cashCents: s.cashCents });
         } else if (s.status === "failed") {
           clearInterval(timer.current!);
           setRequestId(null);
@@ -214,7 +263,7 @@ function PromptPay({
     setError(null);
     start(async () => {
       try {
-        const r = await startMpesa({ lines, phone });
+        const r = await startMpesa({ lines, phone, cashCents });
         if (r.ok) setRequestId(r.requestId);
         else setError(r.error);
       } catch {
@@ -268,11 +317,18 @@ function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number
 
   useEffect(() => {
     let alive = true;
-    const load = () => tillPayments().then((r) => alive && setRows(r)).catch(() => {});
+    const load = () =>
+      tillPayments()
+        .then((r) => {
+          if (!alive) return;
+          for (const p of r) if (new Date(p.createdAt).getTime() > openedAt - 5_000) announcePayment(`c2b:${p.id}`);
+          setRows(r);
+        })
+        .catch(() => {});
     load();
     const t = setInterval(load, 3000);
     return () => { alive = false; clearInterval(t); };
-  }, []);
+  }, [openedAt]);
 
   // Payments for the right amount that arrived after this screen opened (with 2 minutes' grace) come first.
   const fresh = (r: TillPayment) => new Date(r.createdAt).getTime() > openedAt - 120_000;

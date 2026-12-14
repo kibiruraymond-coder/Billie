@@ -18,9 +18,31 @@ export type PricedItem = {
   taxType: "vat16" | "zero" | "exempt";
 };
 
+/**
+ * How a sale was paid. An M-Pesa payment can carry `cashCents`: the part the
+ * customer paid in cash first (split payment), with M-Pesa covering the rest.
+ */
 export type Payment =
   | { method: "cash"; tenderedCents: number }
-  | { method: "mpesa"; reference: string | null; phone?: string | null; manual: boolean; payerName?: string | null };
+  | {
+      method: "mpesa";
+      reference: string | null;
+      phone?: string | null;
+      manual: boolean;
+      payerName?: string | null;
+      cashCents?: number;
+    };
+
+/**
+ * For a split payment: checks the cash part and returns what M-Pesa must cover,
+ * rounded up to whole shillings (M-Pesa only takes whole shillings).
+ */
+export function mpesaDueCents(totalCents: number, cashCents = 0) {
+  const cash = Math.round(Number(cashCents) || 0);
+  if (cash < 0) throw new SaleError("Cash given can't be less than 0");
+  if (cash > 0 && cash >= totalCents) throw new SaleError("The cash covers the whole total. Use the Cash tab instead.");
+  return Math.ceil((totalCents - cash) / 100) * 100;
+}
 
 function mergeLines(lines: { productId: number; quantity: number }[]) {
   const wanted = new Map<number, number>();
@@ -78,6 +100,8 @@ export async function saveSaleTx(
   const totalCents = items.reduce((s, i) => s + i.lineTotalCents, 0);
   const paidCents = payment.method === "cash" ? payment.tenderedCents : totalCents;
   if (paidCents < totalCents) throw new SaleError("Cash given is less than the total");
+  const splitCash = payment.method === "mpesa" ? Math.round(payment.cashCents ?? 0) : 0;
+  if (splitCash) mpesaDueCents(totalCents, splitCash);
 
   const [shop] = await tx
     .select({
@@ -111,15 +135,19 @@ export async function saveSaleTx(
   const saleId = res.insertId;
 
   await tx.insert(schema.saleItems).values(items.map((i) => ({ ...i, saleId })));
-  await tx.insert(schema.payments).values({
-    saleId,
-    method: payment.method,
-    amountCents: totalCents,
-    reference: payment.method === "mpesa" ? payment.reference : null,
-    phone: payment.method === "mpesa" ? payment.phone ?? null : null,
-    manual: payment.method === "mpesa" ? payment.manual : false,
-    payerName: payment.method === "mpesa" ? payment.payerName ?? null : null,
-  });
+  // One row per way of paying. A split sale has a cash row and an M-Pesa row that add up to the total.
+  await tx.insert(schema.payments).values([
+    ...(splitCash ? [{ saleId, method: "cash" as const, amountCents: splitCash }] : []),
+    {
+      saleId,
+      method: payment.method,
+      amountCents: totalCents - splitCash,
+      reference: payment.method === "mpesa" ? payment.reference : null,
+      phone: payment.method === "mpesa" ? payment.phone ?? null : null,
+      manual: payment.method === "mpesa" ? payment.manual : false,
+      payerName: payment.method === "mpesa" ? payment.payerName ?? null : null,
+    },
+  ]);
 
   for (const i of items) {
     await tx
