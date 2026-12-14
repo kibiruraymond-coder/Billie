@@ -77,6 +77,13 @@ async function registerItems(shop: Shop, creds: EtimsCreds, lines: (EtimsLine & 
   }
 }
 
+/** cash, mpesa, or mixed for a split payment. */
+async function salePaymentMethod(saleId: number) {
+  const pays = await db.select({ method: schema.payments.method }).from(schema.payments).where(eq(schema.payments.saleId, saleId));
+  const methods = new Set(pays.map((p) => p.method));
+  return methods.size > 1 ? ("mixed" as const) : (pays[0]?.method ?? "cash");
+}
+
 export async function submitSaleToEtims(saleId: number) {
   const [sale] = await db.select().from(schema.sales).where(eq(schema.sales.id, saleId));
   if (!sale || sale.etimsStatus === "none" || sale.etimsStatus === "sent" || !sale.etimsInvoiceNo) return;
@@ -86,7 +93,7 @@ export async function submitSaleToEtims(saleId: number) {
     if (!creds) throw new EtimsError("eTIMS is not connected for this shop");
     const lines = await linesFor(shop, saleId);
     await registerItems(shop, creds, lines);
-    const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.saleId, saleId));
+    const paymentMethod = await salePaymentMethod(saleId);
     const data = await etimsCall<{ curRcptNo?: number; totRcptNo?: number; intrlData?: string; rcptSign?: string; sdcDateTime?: string }>(
       creds,
       "/saveTrnsSalesOsdc",
@@ -95,7 +102,7 @@ export async function submitSaleToEtims(saleId: number) {
         branchId: creds.branchId,
         invoiceNo: sale.etimsInvoiceNo,
         kind: "sale",
-        paymentMethod: pay?.method ?? "cash",
+        paymentMethod,
         date: sale.createdAt,
         sellerName: sale.sellerName,
         shopName: shop.name,
@@ -135,7 +142,7 @@ export async function submitCreditNoteToEtims(saleId: number) {
   try {
     if (!creds) throw new EtimsError("eTIMS is not connected for this shop");
     const lines = await linesFor(shop, saleId);
-    const [pay] = await db.select().from(schema.payments).where(eq(schema.payments.saleId, saleId));
+    const paymentMethod = await salePaymentMethod(saleId);
     await etimsCall(
       creds,
       "/saveTrnsSalesOsdc",
@@ -145,7 +152,7 @@ export async function submitCreditNoteToEtims(saleId: number) {
         invoiceNo: sale.etimsCreditInvoiceNo!,
         originalInvoiceNo: sale.etimsInvoiceNo!,
         kind: "credit",
-        paymentMethod: pay?.method ?? "cash",
+        paymentMethod,
         date: sale.voidedAt ?? new Date(),
         sellerName: sale.voidedBy ?? sale.sellerName,
         shopName: shop.name,

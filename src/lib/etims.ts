@@ -52,7 +52,8 @@ export function buildSalePayload(opts: {
   invoiceNo: number;
   originalInvoiceNo?: number; // for credit notes
   kind: "sale" | "credit";
-  paymentMethod: "cash" | "mpesa";
+  /** "mixed" = part cash, part M-Pesa (KRA has one payment type per invoice: 07 Other). */
+  paymentMethod: "cash" | "mpesa" | "mixed";
   date: Date;
   sellerName: string;
   shopName: string;
@@ -108,7 +109,7 @@ export function buildSalePayload(opts: {
     custNm: null,
     salesTyCd: "N",
     rcptTyCd: opts.kind === "credit" ? "R" : "S",
-    pmtTyCd: opts.paymentMethod === "mpesa" ? "06" : "01",
+    pmtTyCd: { cash: "01", mpesa: "06", mixed: "07" }[opts.paymentMethod],
     salesSttsCd: "02",
     cfmDt: full,
     salesDt: day,

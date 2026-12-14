@@ -5,7 +5,7 @@ import { db, schema } from "@/db";
 import type { Seller } from "./auth";
 import { decrypt } from "./crypto";
 import { MpesaError, resultMessage, stkPush, stkQuery, type MpesaConfig } from "./mpesa";
-import { priceCart, saveSaleTx, SaleError, type PricedItem } from "./sales";
+import { mpesaDueCents, priceCart, saveSaleTx, SaleError, type PricedItem } from "./sales";
 
 type Shop = typeof schema.shops.$inferSelect;
 
@@ -41,13 +41,20 @@ async function getShop(shopId: number) {
 }
 
 /** Sends the PIN prompt to the customer's phone. */
-export async function startMpesaPayment(seller: Seller, lines: { productId: number; quantity: number }[], phone: string) {
+export async function startMpesaPayment(
+  seller: Seller,
+  lines: { productId: number; quantity: number }[],
+  phone: string,
+  /** Cash the customer already gave; the prompt asks only for the rest. */
+  cashCents = 0,
+) {
   const shop = await getShop(seller.shopId);
   const cfg = shop && shopMpesaConfig(shop);
   if (!cfg) throw new SaleError("M-Pesa is not set up for this shop yet. The owner can add it in Shop settings.");
   const { items, totalCents } = await priceCart(seller.ownerId, lines);
+  const cash = Math.round(Number(cashCents) || 0);
   // M-Pesa only takes whole shillings.
-  const amount = Math.ceil(totalCents / 100);
+  const amount = mpesaDueCents(totalCents, cash) / 100;
   try {
     const r = await stkPush(cfg, {
       phone,
@@ -62,6 +69,7 @@ export async function startMpesaPayment(seller: Seller, lines: { productId: numb
       merchantRequestId: r.merchantRequestId,
       phone,
       amountCents: amount * 100,
+      cashCents: cash,
       cartJson: JSON.stringify(items),
       sellerJson: JSON.stringify(seller),
     });
@@ -110,6 +118,7 @@ export async function settleMpesa(
       reference: result.receiptNumber ?? null,
       phone: req.phone,
       manual: false,
+      cashCents: req.cashCents,
     });
     await tx
       .update(schema.mpesaRequests)
@@ -121,7 +130,7 @@ export async function settleMpesa(
 
 export type MpesaStatus =
   | { status: "pending" }
-  | { status: "paid"; saleId: number; receiptNo: number; totalCents: number; mpesaCode: string | null }
+  | { status: "paid"; saleId: number; receiptNo: number; totalCents: number; mpesaCode: string | null; cashCents: number }
   | { status: "failed"; message: string };
 
 /** The till asks this every few seconds while the customer is paying. */
@@ -161,7 +170,14 @@ export async function checkMpesaPayment(seller: Seller, requestId: number): Prom
 
   if (current.status === "paid" && current.saleId) {
     const [sale] = await db.select().from(schema.sales).where(eq(schema.sales.id, current.saleId));
-    return { status: "paid", saleId: sale.id, receiptNo: sale.receiptNo, totalCents: sale.totalCents, mpesaCode: current.receiptNumber ?? null };
+    return {
+      status: "paid",
+      saleId: sale.id,
+      receiptNo: sale.receiptNo,
+      totalCents: sale.totalCents,
+      mpesaCode: current.receiptNumber ?? null,
+      cashCents: req.cashCents,
+    };
   }
   if (current.status === "failed") {
     return { status: "failed", message: resultMessage(current.resultCode ?? "", current.resultDesc ?? undefined) };
