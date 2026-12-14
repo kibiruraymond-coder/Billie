@@ -104,6 +104,8 @@ export default async function PosPage() {
     .where(and(eq(schema.products.ownerId, shop.ownerId), eq(schema.products.active, true), isNull(schema.products.deletedAt)))
     .orderBy(schema.products.name);
 
+  const tillNumber = (shop.mpesaType === "till" ? shop.mpesaTillNumber || shop.mpesaShortcode : shop.mpesaShortcode) || null;
+
   return (
     <Till
       shopName={shop.name}
@@ -111,7 +113,8 @@ export default async function PosPage() {
       products={products.map((p) => ({ ...p, stock: p.stock === null ? null : Number(p.stock), low: Number(p.low ?? 0) }))}
       mpesaEnabled={shop.mpesaEnabled}
       cashierCanVoid={shop.cashierCanVoid}
-      tillPay={shop.c2bRegisteredAt ? { number: shop.mpesaType === "till" ? shop.mpesaTillNumber || shop.mpesaShortcode : shop.mpesaShortcode } : null}
+      tillPay={shop.c2bRegisteredAt ? { number: tillNumber } : null}
+      tillNumber={tillNumber}
       billingNotice={billingNotice}
       receiptHeader={{ name: shop.name, location: shop.location, phone: shop.phone, kraPin: shop.kraPin, footer: shop.receiptFooter }}
     />
