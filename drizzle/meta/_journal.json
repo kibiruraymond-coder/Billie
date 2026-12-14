@@ -43,6 +43,13 @@
       "when": 1797068073951,
       "tag": "0005_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1797273451456,
+      "tag": "0006_split_pay_delete",
+      "breakpoints": true
     }
   ]
 }

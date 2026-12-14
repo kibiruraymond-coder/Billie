@@ -5,7 +5,7 @@ import { db, schema } from "@/db";
 import type { Seller } from "./auth";
 import { MpesaError, parseC2b, registerC2bUrls, type C2bConfirmation } from "./mpesa";
 import { shopMpesaConfig } from "./mpesa-payments";
-import { priceCart, saveSaleTx, SaleError } from "./sales";
+import { mpesaDueCents, priceCart, saveSaleTx, SaleError } from "./sales";
 
 // Payments customers make straight to the till or paybill (Safaricom C2B).
 
@@ -70,8 +70,16 @@ export async function unclaimedTillPayments(shopId: number, sinceMinutes = 60) {
   return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
 }
 
-/** Uses a till payment to pay for the cart. Each payment can only be used once. */
-export async function saleFromTillPayment(seller: Seller, lines: { productId: number; quantity: number }[], paymentId: number) {
+/**
+ * Uses a till payment to pay for the cart. Each payment can only be used once.
+ * `cashCents` is cash the customer gave first, when the till payment covers only the rest.
+ */
+export async function saleFromTillPayment(
+  seller: Seller,
+  lines: { productId: number; quantity: number }[],
+  paymentId: number,
+  cashCents = 0,
+) {
   return db.transaction(async (tx) => {
     const [pay] = await tx
       .select()
@@ -81,9 +89,9 @@ export async function saleFromTillPayment(seller: Seller, lines: { productId: nu
     if (!pay) throw new SaleError("Payment not found");
     if (pay.saleId) throw new SaleError("This payment was already used for another sale");
     const { items, totalCents } = await priceCart(seller.ownerId, lines, undefined, tx);
-    // M-Pesa only takes whole shillings.
-    if (pay.amountCents < Math.ceil(totalCents / 100) * 100) {
-      throw new SaleError(`This payment is KES ${pay.amountCents / 100}, less than the total`);
+    const cash = Math.round(Number(cashCents) || 0);
+    if (pay.amountCents < mpesaDueCents(totalCents, cash)) {
+      throw new SaleError(`This payment is KES ${pay.amountCents / 100}, less than ${cash ? "what is left to pay" : "the total"}`);
     }
     const sale = await saveSaleTx(tx, seller, items, {
       method: "mpesa",
@@ -91,6 +99,7 @@ export async function saleFromTillPayment(seller: Seller, lines: { productId: nu
       phone: pay.phone?.slice(0, 20) ?? null,
       manual: false,
       payerName: pay.payerName,
+      cashCents: cash,
     });
     await tx.update(schema.mpesaTillPayments).set({ saleId: sale.saleId }).where(eq(schema.mpesaTillPayments.id, pay.id));
     return { ...sale, mpesaCode: pay.transId, payerName: pay.payerName };

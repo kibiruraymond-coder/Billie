@@ -184,6 +184,9 @@ export const products = mysqlTable(
     // KRA item classification code (10 digits); falls back to the shop's default.
     kraItemClass: varchar("kra_item_class", { length: 10 }),
     active: boolean("active").notNull().default(true),
+    // Set when the owner deletes a product that has sales history: kept so old
+    // receipts and reports stay right, but hidden everywhere else.
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [
@@ -308,6 +311,8 @@ export const mpesaRequests = mysqlTable(
     merchantRequestId: varchar("merchant_request_id", { length: 80 }),
     phone: varchar("phone", { length: 20 }).notNull(),
     amountCents: int("amount_cents").notNull(),
+    // Cash the customer already gave when the rest is paid by this prompt (split payment).
+    cashCents: int("cash_cents").notNull().default(0),
     status: mysqlEnum("status", ["pending", "paid", "failed"]).notNull().default("pending"),
     resultCode: varchar("result_code", { length: 16 }),
     resultDesc: varchar("result_desc", { length: 255 }),

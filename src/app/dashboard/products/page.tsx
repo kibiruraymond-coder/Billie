@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, eq, like, or } from "drizzle-orm";
+import { and, eq, isNull, like, or } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getBackOffice } from "@/lib/current-shop";
 import { formatKes } from "@/lib/money";
@@ -7,6 +7,7 @@ import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProductFields } from "@/components/ProductFields";
 import { SpreadsheetFileButton } from "@/components/SpreadsheetFileButton";
+import { ProductDeleteForm } from "@/components/ProductDelete";
 import { createProduct, importProducts } from "./actions";
 
 export default async function ProductsPage({ searchParams }: PageProps<"/dashboard/products">) {
@@ -30,6 +31,7 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
     .where(
       and(
         eq(schema.products.ownerId, owner.id),
+        isNull(schema.products.deletedAt),
         q ? or(like(schema.products.name, `%${q}%`), eq(schema.products.barcode, q)) : undefined,
       ),
     )
@@ -48,9 +50,11 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
         {rows.length === 0 ? (
           <p className="text-sm text-slate-500">No products yet. Add your first one on the right, or paste a list from a spreadsheet.</p>
         ) : (
+          <ProductDeleteForm>
           <table className="w-full text-sm">
             <thead className="text-left text-slate-500">
               <tr>
+                <th className="w-8 py-2"><span className="sr-only">Tick</span></th>
                 <th className="py-2">Name</th>
                 <th>Barcode</th>
                 <th className="text-right">Price</th>
@@ -61,6 +65,9 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} className={`border-t border-slate-100 ${r.active ? "" : "text-slate-400"}`}>
+                  <td className="py-2">
+                    <input type="checkbox" name="ids" value={r.id} aria-label={`Tick ${r.name}`} />
+                  </td>
                   <td className="py-2">
                     <Link className="font-medium text-teal-800 hover:underline" href={`/dashboard/products/${r.id}`}>{r.name}</Link>
                     {r.category && <span className="ml-2 text-xs text-slate-500">{r.category}</span>}
@@ -76,6 +83,7 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
               ))}
             </tbody>
           </table>
+          </ProductDeleteForm>
         )}
       </section>
 

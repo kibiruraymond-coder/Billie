@@ -29,19 +29,34 @@ export async function GET(req: Request) {
         db.select().from(schema.payments).where(inArray(schema.payments.saleId, ids)),
       ])
     : [[], []];
-  const payBy = new Map(pays.map((p) => [p.saleId, p]));
+  // A split sale has a cash row and an M-Pesa row.
+  const payBy = new Map<number, { label: string; reference: string; cashCents: number; mpesaCents: number }>();
+  for (const p of pays) {
+    const e = payBy.get(p.saleId) ?? { label: "", reference: "", cashCents: 0, mpesaCents: 0 };
+    if (p.method === "cash") e.cashCents += p.amountCents;
+    else {
+      e.mpesaCents += p.amountCents;
+      if (p.reference) e.reference = p.reference;
+    }
+    e.label = e.cashCents && e.mpesaCents ? "Cash + M-Pesa" : e.mpesaCents ? "M-Pesa" : "Cash";
+    payBy.set(p.saleId, e);
+  }
 
-  const header = ["Receipt", "Date", "Time", "Sold by", "Status", "Payment", "M-Pesa code", "Item", "Quantity", "Unit price", "Line total", "Unit cost", "Profit", "Tax", "KRA invoice", "KRA status"];
+  const header = ["Receipt", "Date", "Time", "Sold by", "Status", "Payment", "Cash part", "M-Pesa part", "M-Pesa code", "Item", "Quantity", "Unit price", "Line total", "Unit cost", "Profit", "Tax", "KRA invoice", "KRA status"];
   const rows = [header.join(",")];
   for (const s of sales) {
     const local = new Date(s.createdAt.getTime() + 3 * 3600_000).toISOString();
     const p = payBy.get(s.id);
-    for (const i of items.filter((x) => x.saleId === s.id)) {
+    // The cash and M-Pesa amounts go on the sale's first line only, so a column total in Excel is right.
+    for (const [n, i] of items.filter((x) => x.saleId === s.id).entries()) {
       const profit = i.lineTotalCents - Math.round(i.unitCostCents * i.quantity);
       rows.push(
         [
           s.receiptNo, local.slice(0, 10), local.slice(11, 16), s.sellerName, s.status,
-          p?.method === "mpesa" ? "M-Pesa" : "Cash", p?.reference ?? "",
+          p?.label ?? "Cash",
+          n === 0 ? ((p?.cashCents ?? 0) / 100).toFixed(2) : "",
+          n === 0 ? ((p?.mpesaCents ?? 0) / 100).toFixed(2) : "",
+          p?.reference ?? "",
           i.name, i.quantity, (i.unitPriceCents / 100).toFixed(2), (i.lineTotalCents / 100).toFixed(2),
           (i.unitCostCents / 100).toFixed(2), (profit / 100).toFixed(2),
           { vat16: "VAT 16%", zero: "Zero-rated", exempt: "Exempt" }[i.taxType],

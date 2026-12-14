@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireOwner } from "@/lib/auth";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProductFields } from "@/components/ProductFields";
 import { updateProduct } from "../actions";
+import { DeleteOneProduct } from "@/components/ProductDelete";
 
 export default async function EditProduct({ params }: PageProps<"/dashboard/products/[id]">) {
   const owner = await requireOwner();
@@ -15,7 +16,7 @@ export default async function EditProduct({ params }: PageProps<"/dashboard/prod
     .select({ product: schema.products, category: schema.categories.name })
     .from(schema.products)
     .leftJoin(schema.categories, eq(schema.categories.id, schema.products.categoryId))
-    .where(and(eq(schema.products.id, id), eq(schema.products.ownerId, owner.id)));
+    .where(and(eq(schema.products.id, id), eq(schema.products.ownerId, owner.id), isNull(schema.products.deletedAt)));
   if (!p) notFound();
   const pr = p.product;
 
@@ -42,6 +43,7 @@ export default async function EditProduct({ params }: PageProps<"/dashboard/prod
         </label>
         <SubmitButton>Save changes</SubmitButton>
       </ActionForm>
+      <DeleteOneProduct id={pr.id} name={pr.name} />
     </section>
   );
 }
