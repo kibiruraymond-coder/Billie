@@ -26,6 +26,7 @@ export function PayDialog({
   cart,
   mpesaEnabled,
   tillPay,
+  tillNumber = null,
   onCancel,
   onDone,
 }: {
@@ -34,6 +35,8 @@ export function PayDialog({
   mpesaEnabled: boolean;
   /** Set when Safaricom sends Billie payments made straight to the till. */
   tillPay: { number: string | null } | null;
+  /** The shop's till or paybill number, shown even before till payments are connected. */
+  tillNumber?: string | null;
   onCancel: () => void;
   onDone: (d: Done) => void;
 }) {
@@ -49,7 +52,7 @@ export function PayDialog({
   function startSplit(cash: number) {
     setCashPart(cash);
     setError(null);
-    setTab(mpesaEnabled ? "prompt" : tillPay ? "till" : "code");
+    setTab(mpesaEnabled ? "prompt" : "till");
   }
 
   function saveOffline(payment: { method: "cash"; tenderedCents: number } | { method: "mpesa"; code: string; cashCents?: number }) {
@@ -72,6 +75,17 @@ export function PayDialog({
     });
   }
 
+  async function payByCode(code: string) {
+    try {
+      const r = await completeManualMpesaSale({ lines, code, cashCents: cashPart });
+      if (r.ok) onDone({ ...r, method: "mpesa", mpesaCode: code.toUpperCase(), cashCents: cashPart });
+      else setError(r.error);
+    } catch (e) {
+      if (isNetworkError(e)) saveOffline({ method: "mpesa", code: code.toUpperCase(), cashCents: cashPart || undefined });
+      else setError("The sale could not be saved. Try again.");
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Take payment">
       <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
@@ -91,10 +105,10 @@ export function PayDialog({
             </button>
           </div>
         )}
-        <div className={`mt-4 grid ${{ 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-4" }[(tillPay ? 4 : 3) - (split ? 1 : 0)]} gap-1 rounded-lg bg-slate-100 p-1 text-sm`} role="tablist">
+        <div className={`mt-4 grid ${{ 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-4" }[split ? 3 : 4]} gap-1 rounded-lg bg-slate-100 p-1 text-sm`} role="tablist">
           {!split && <TabBtn active={tab === "cash"} onClick={() => { setTab("cash"); setError(null); }}>Cash</TabBtn>}
           <TabBtn active={tab === "prompt"} onClick={() => { setTab("prompt"); setError(null); }}>M-Pesa prompt</TabBtn>
-          {tillPay && <TabBtn active={tab === "till"} onClick={() => { setTab("till"); setError(null); }}>Paid to till</TabBtn>}
+          {<TabBtn active={tab === "till"} onClick={() => { setTab("till"); setError(null); }}>Paid to till</TabBtn>}
           <TabBtn active={tab === "code"} onClick={() => { setTab("code"); setError(null); }}>M-Pesa code</TabBtn>
         </div>
 
@@ -130,17 +144,25 @@ export function PayDialog({
             }
           }} />
         )}
-        {tab === "code" && (
-          <CodePay totalCents={mpesaCents} onCancel={onCancel} pay={async (code) => {
-            try {
-              const r = await completeManualMpesaSale({ lines, code, cashCents: cashPart });
-              if (r.ok) onDone({ ...r, method: "mpesa", mpesaCode: code.toUpperCase(), cashCents: cashPart });
-              else setError(r.error);
-            } catch (e) {
-              if (isNetworkError(e)) saveOffline({ method: "mpesa", code: code.toUpperCase(), cashCents: cashPart || undefined });
-              else setError("The sale could not be saved. Try again.");
+        {tab === "till" && !tillPay && (
+          <CodePay
+            totalCents={mpesaCents}
+            onCancel={onCancel}
+            pay={payByCode}
+            intro={
+              <>
+                Ask the customer to pay <b>{formatKes(Math.ceil(mpesaCents / 100) * 100)}</b>
+                {tillNumber ? <> to till <b>{tillNumber}</b></> : " to your till"}. When their M-Pesa message
+                arrives, type its code here.
+                <span className="mt-2 block text-xs text-slate-500">
+                  Tip: the owner can press &quot;Turn on with Safaricom&quot; in Shop settings so the customer&apos;s name shows up here by itself, with no code to type.
+                </span>
+              </>
             }
-          }} />
+          />
+        )}
+        {tab === "code" && (
+          <CodePay totalCents={mpesaCents} onCancel={onCancel} pay={payByCode} />
         )}
 
         {error && <p className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p>}
@@ -387,7 +409,17 @@ function formatTime(iso: string) {
   return new Date(iso).toLocaleTimeString("en-KE", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit" });
 }
 
-function CodePay({ totalCents, pay, onCancel }: { totalCents: number; pay: (code: string) => Promise<void>; onCancel: () => void }) {
+function CodePay({
+  totalCents,
+  pay,
+  onCancel,
+  intro,
+}: {
+  totalCents: number;
+  pay: (code: string) => Promise<void>;
+  onCancel: () => void;
+  intro?: React.ReactNode;
+}) {
   const [code, setCode] = useState("");
   const [pending, start] = useTransition();
   const valid = /^[A-Za-z0-9]{10}$/.test(code.trim());
@@ -395,7 +427,7 @@ function CodePay({ totalCents, pay, onCancel }: { totalCents: number; pay: (code
   return (
     <>
       <p className="mt-4 text-sm text-slate-600">
-        The customer paid {formatKes(totalCents)} to your till or paybill themselves. Check the M-Pesa message, then type its code.
+        {intro ?? <>The customer paid {formatKes(totalCents)} to your till or paybill themselves. Check the M-Pesa message, then type its code.</>}
       </p>
       <label className="label mt-3" htmlFor="code">M-Pesa code</label>
       <input

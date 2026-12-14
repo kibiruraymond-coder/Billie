@@ -32,6 +32,7 @@ export function Till({
   mpesaEnabled,
   cashierCanVoid,
   tillPay,
+  tillNumber = null,
   receiptHeader,
   billingNotice = null,
 }: {
@@ -41,6 +42,7 @@ export function Till({
   mpesaEnabled: boolean;
   cashierCanVoid: boolean;
   tillPay: { number: string | null } | null;
+  tillNumber?: string | null;
   receiptHeader: { name: string; location: string | null; phone: string | null; kraPin: string | null; footer: string | null };
   /** Shown above the till when the shop's Billie subscription is due or overdue. */
   billingNotice?: string | null;
@@ -325,6 +327,7 @@ export function Till({
           cart={cart}
           mpesaEnabled={mpesaEnabled}
           tillPay={tillPay}
+          tillNumber={tillNumber}
           onCancel={() => { setPaying(false); searchRef.current?.focus(); }}
           onDone={finish}
         />
