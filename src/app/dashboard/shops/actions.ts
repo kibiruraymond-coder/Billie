@@ -139,5 +139,5 @@ export async function registerTillPaymentsAction(_: FormState, fd: FormData): Pr
     throw e;
   }
   revalidatePath(`/dashboard/shops/${id}`);
-  return { ok: "Done. Payments made straight to your till will now show on the till with the customer's name." };
+  return { ok: "Connected. Payments made straight to your till will now show on the till with the customer's name." };
 }
