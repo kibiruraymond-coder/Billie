@@ -145,21 +145,19 @@ export function PayDialog({
           }} />
         )}
         {tab === "till" && !tillPay && (
-          <CodePay
-            totalCents={mpesaCents}
-            onCancel={onCancel}
-            pay={payByCode}
-            intro={
-              <>
-                Ask the customer to pay <b>{formatKes(Math.ceil(mpesaCents / 100) * 100)}</b>
-                {tillNumber ? <> to till <b>{tillNumber}</b></> : " to your till"}. When their M-Pesa message
-                arrives, type its code here.
-                <span className="mt-2 block text-xs text-slate-500">
-                  Tip: the owner can press &quot;Turn on with Safaricom&quot; in Shop settings so the customer&apos;s name shows up here by itself, with no code to type.
-                </span>
-              </>
-            }
-          />
+          <div className="mt-4">
+            <p className="text-sm text-slate-600">
+              Ask the customer to pay <b>{formatKes(Math.ceil(mpesaCents / 100) * 100)}</b>
+              {tillNumber ? <> to till <b>{tillNumber}</b></> : " to your till"}. Their name appears here as soon as the money arrives.
+            </p>
+            <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">
+              Till payments aren&apos;t connected yet (Shop settings › Connect till payments). Until then, use the <b>M-Pesa code</b> tab.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button type="button" className="btn-secondary" onClick={onCancel}>Back</button>
+              <button type="button" className="btn-primary" onClick={() => { setTab("code"); setError(null); }}>Use M-Pesa code</button>
+            </div>
+          </div>
         )}
         {tab === "code" && (
           <CodePay totalCents={mpesaCents} onCancel={onCancel} pay={payByCode} />
