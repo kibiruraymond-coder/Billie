@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { describePayment } from "@/lib/billing";
 import { inRange, periodRange, PERIODS } from "@/lib/admin";
@@ -8,6 +9,7 @@ import { formatShopTime } from "@/lib/time";
 import { Stat } from "@/components/admin/ui";
 
 export default async function AdminPayments({ searchParams }: PageProps<"/admin/payments">) {
+  await requireAdmin();
   const sp = await searchParams;
   const period = param(sp, "period") || "this_month";
   const statusIn = param(sp, "status");

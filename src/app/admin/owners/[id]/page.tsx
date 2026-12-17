@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
@@ -27,6 +28,7 @@ function dateInput(d: Date) {
 }
 
 export default async function AdminOwner({ params }: PageProps<"/admin/owners/[id]">) {
+  await requireAdmin();
   const id = Number((await params).id);
   if (!Number.isInteger(id)) notFound();
   const [owner] = await db.select().from(schema.owners).where(eq(schema.owners.id, id));

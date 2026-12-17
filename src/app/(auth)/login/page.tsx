@@ -3,11 +3,13 @@ import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { login } from "../actions";
 
-export default function LoginPage() {
+export default async function LoginPage({ searchParams }: PageProps<"/login">) {
+  const next = (await searchParams).next;
   return (
     <div className="card">
       <h1 className="mb-4 text-xl font-semibold">Owner log in</h1>
       <ActionForm action={login} className="space-y-4">
+        {typeof next === "string" && <input type="hidden" name="next" value={next} />}
         <div>
           <label className="label" htmlFor="email">Email</label>
           <input className="input" id="email" name="email" type="email" autoComplete="email" required />

@@ -237,11 +237,15 @@ export async function billingHistory(ownerId: number, limit = 50) {
 
 // ---- Platform admin (Kibiru) ----
 
-/** Emails in BILLIE_ADMIN_EMAILS (comma separated) can open /admin. */
-export function isAdminEmail(email: string) {
-  const list = (process.env.BILLIE_ADMIN_EMAILS || "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
+/** Emails in BILLIE_ADMIN_EMAILS (separated by commas, semicolons or spaces; quotes ignored). */
+export function adminEmails(): string[] {
+  return (process.env.BILLIE_ADMIN_EMAILS || "")
+    .split(/[,;\s]+/)
+    .map((e) => e.trim().replace(/^["'<]+|[">']+$/g, "").toLowerCase())
     .filter(Boolean);
-  return list.includes(email.toLowerCase());
+}
+
+/** Emails in BILLIE_ADMIN_EMAILS can open /admin. */
+export function isAdminEmail(email: string) {
+  return adminEmails().includes(email.trim().toLowerCase());
 }

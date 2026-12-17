@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { describePayment } from "@/lib/billing";
 import { platformMpesaConfig } from "@/lib/billing-store";
@@ -10,6 +11,7 @@ import { RenewalTable, Stat, StatusBadge } from "@/components/admin/ui";
 const DAY = 86_400_000;
 
 export default async function AdminDashboard() {
+  await requireAdmin();
   const now = new Date();
   const thisMonth = startOfNairobiMonth(now);
   const lastMonth = startOfNairobiMonth(now, 1);
