@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/auth";
 import { filterCustomers, sortCustomers, STATUS_LABEL } from "@/lib/admin";
 import { loadCustomers } from "@/lib/admin-store";
 import { param } from "@/lib/admin-params";
@@ -8,6 +9,7 @@ import { CustomerTable } from "@/components/admin/ui";
 const STATUSES = ["needs_attention", "trying", "paid", "due_soon", "overdue", "paused", "free"] as const;
 
 export default async function AdminCustomers({ searchParams }: PageProps<"/admin/customers">) {
+  await requireAdmin();
   const sp = await searchParams;
   const f = { q: param(sp, "q"), plan: param(sp, "plan"), status: param(sp, "status"), sort: param(sp, "sort") };
   const all = await loadCustomers();

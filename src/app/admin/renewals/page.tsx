@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/auth";
 import { nextRenewalCents, type Customer } from "@/lib/admin";
 import { loadCustomers } from "@/lib/admin-store";
 import { formatKes } from "@/lib/money";
@@ -6,6 +7,7 @@ import { RenewalTable, Stat } from "@/components/admin/ui";
 const DAY = 86_400_000;
 
 export default async function AdminRenewals() {
+  await requireAdmin();
   const now = new Date();
   const customers = await loadCustomers(undefined, now);
   const byDue = (a: Customer, b: Customer) => a.access.dueAt.getTime() - b.access.dueAt.getTime();

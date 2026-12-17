@@ -55,7 +55,9 @@ export async function login(_: FormState, fd: FormData): Promise<FormState> {
     return { error: "Wrong email or password" };
   }
   await setOwnerSession({ ownerId: owner.id });
-  redirect("/dashboard");
+  // Back to the page that sent them here (only pages on this site).
+  const next = str(fd, "next");
+  redirect(/^\/(admin|dashboard)(\/[\w\-/?=&]*)?$/.test(next) ? next : "/dashboard");
 }
 
 export async function logout() {

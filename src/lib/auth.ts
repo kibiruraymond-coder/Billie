@@ -39,7 +39,8 @@ export async function assertWritable(ownerId: number) {
 /** Billie's own admin (Kibiru). Anyone else gets a 404. */
 export async function requireAdmin() {
   const owner = await getOwner();
-  if (!owner || !isAdminEmail(owner.email)) notFound();
+  if (!owner) redirect("/login?next=/admin");
+  if (!isAdminEmail(owner.email)) notFound();
   return owner;
 }
 
