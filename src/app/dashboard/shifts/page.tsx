@@ -61,7 +61,7 @@ export default async function ShiftsPage({ searchParams }: PageProps<"/dashboard
       <section className="card">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-semibold">End-of-day reports</h2>
-          <div className="ml-auto flex items-center gap-1 text-sm">
+          <div className="flex w-full flex-wrap items-center gap-1 text-sm md:ml-auto md:w-auto">
             <Link className="rounded-lg bg-slate-100 px-3 py-1.5" href={`/dashboard/shifts?day=${prev}`}>← Previous day</Link>
             <form className="flex items-center gap-1">
               <input type="date" name="day" defaultValue={dayKey(from)} max={dayKey(today)} className="rounded border border-slate-300 px-2 py-1" aria-label="Day" />
@@ -93,9 +93,9 @@ export default async function ShiftsPage({ searchParams }: PageProps<"/dashboard
             <tbody className="divide-y divide-slate-100">
               {unlinked.map((p) => (
                 <tr key={p.id}>
-                  <td className="py-2">{formatShopTime(p.createdAt)}</td>
-                  <td className="font-medium">{p.payerName || "Name not given"}</td>
-                  <td className="font-mono">{p.transId}</td>
+                  <td className="py-2 pr-2">{formatShopTime(p.createdAt)}</td>
+                  <td className="pr-2 font-medium">{p.payerName || "Name not given"}<span className="block font-mono text-xs font-normal text-slate-500 md:hidden">{p.transId}</span></td>
+                  <td className="hidden font-mono md:table-cell">{p.transId}</td>
                   <td className="text-right font-semibold">{formatKes(p.amountCents)}</td>
                 </tr>
               ))}
@@ -119,7 +119,37 @@ function DiffText({ cents }: { cents: number | null }) {
 
 function ShiftTable({ rows, showClose = false }: { rows: ShiftReport[]; showClose?: boolean }) {
   return (
-    <table className="w-full text-sm">
+    <>
+    {/* Phones: one card per shift. */}
+    <ul className="divide-y divide-slate-100 text-sm md:hidden">
+      {rows.map((r) => (
+        <li key={r.shift.id} className="py-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-semibold">{r.shift.sellerName}</span>
+            <span className="text-base font-semibold">{formatKes(r.totalCents)} <span className="text-xs font-normal text-slate-400">({r.salesCount})</span></span>
+          </div>
+          <div className="text-xs text-slate-500">
+            {formatShopTime(r.shift.openedAt)} – {r.shift.closedAt ? formatShopTime(r.shift.closedAt) : <span className="text-teal-700">open</span>}
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-600">
+            <span>Cash {formatKes(r.cashCents)}</span>
+            <span>M-Pesa {formatKes(r.mpesaPromptCents + r.mpesaCodeCents)}</span>
+            {r.voidCount > 0 && <span>Voids {r.voidCount} · {formatKes(r.voidCents)}</span>}
+            {r.shift.closedAt && <span>Drawer <DiffText cents={r.differenceCents} /></span>}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <Link className="btn-secondary px-3 py-1.5" href={`/pos/shift/${r.shift.id}`}>Report</Link>
+            {showClose && (
+              <form action={ownerCloseShift}>
+                <input type="hidden" name="id" value={r.shift.id} />
+                <button className="btn-danger px-3 py-1.5" type="submit">Close it</button>
+              </form>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+    <table className="hidden w-full text-sm md:table">
       <thead className="text-left text-slate-500">
         <tr>
           <th className="py-2">Cashier</th>
@@ -157,5 +187,6 @@ function ShiftTable({ rows, showClose = false }: { rows: ShiftReport[]; showClos
         ))}
       </tbody>
     </table>
+    </>
   );
 }

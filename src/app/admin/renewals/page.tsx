@@ -32,7 +32,7 @@ export default async function AdminRenewals() {
         </p>
       </div>
 
-      <section className="grid gap-4 sm:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <Stat label="Overdue" value={String(overdue.length)} sub={formatKes(sum(overdue))} tone="red" />
         <Stat label="Paused (unpaid)" value={String(paused.length)} sub={formatKes(sum(paused))} tone="red" />
         <Stat label="Due in 7 days" value={String(next7.length)} sub={formatKes(sum(next7))} tone="amber" />

@@ -105,7 +105,7 @@ export default async function BillingPage({ searchParams }: PageProps<"/dashboar
         </section>
       )}
 
-      <section className="card">
+      <section className="card overflow-x-auto">
         <h2 className="mb-3 font-semibold">Payments</h2>
         {history.length === 0 ? (
           <p className="text-sm text-slate-500">No payments yet.</p>

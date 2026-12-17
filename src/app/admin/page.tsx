@@ -59,14 +59,14 @@ export default async function AdminDashboard() {
         </p>
       )}
 
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Stat label="Received this month" value={formatKes(sumFrom(thisMonth))} tone="teal" href="/admin/payments?period=this_month" />
         <Stat label="Last month" value={formatKes(sumFrom(lastMonth, thisMonth))} href="/admin/payments?period=last_month" />
         <Stat label="This year" value={formatKes(sumFrom(yearStart))} href="/admin/payments?period=this_year" />
         <Stat label="All time" value={formatKes(allTime)} href="/admin/payments?period=all" />
       </section>
 
-      <section className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
         <Stat label="Customers" value={String(customers.length)} sub={`${newThisMonth} new this month`} href="/admin/customers" />
         <Stat label="Paid up" value={String(n((c) => c.status === "paid"))} tone="teal" href="/admin/customers?status=paid" />
         <Stat label="On free week" value={String(n((c) => c.status === "trying"))} href="/admin/customers?status=trying" />

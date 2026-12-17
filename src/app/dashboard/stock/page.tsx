@@ -6,12 +6,15 @@ import { formatShopTime } from "@/lib/time";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProductPicker } from "@/components/ProductPicker";
+import { FoldOnPhone } from "@/components/FoldOnPhone";
 import { adjustStock, setLowLevel } from "./actions";
 
 const reasonLabel = { sale: "Sale", receive: "Received", adjust: "Count", void: "Voided sale" } as const;
 
-export default async function StockPage() {
+export default async function StockPage({ searchParams }: PageProps<"/dashboard/stock">) {
   const { owner, shop } = await getBackOffice();
+  const search = String((await searchParams).q ?? "").trim();
+  const q = search.toLowerCase();
   const [rows, moves] = await Promise.all([
     db
       .select({
@@ -35,46 +38,50 @@ export default async function StockPage() {
       .orderBy(desc(schema.stockMovements.id))
       .limit(30),
   ]);
+  const shown = q ? rows.filter((r) => r.name.toLowerCase().includes(q) || r.barcode === search) : rows;
   const stockValue = rows.reduce((s, r) => s + Math.max(0, Number(r.quantity ?? 0)) * r.costCents, 0);
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
-      <section className="card overflow-x-auto">
-        <div className="mb-4 flex items-baseline justify-between">
+    <div className="grid gap-4 md:gap-6 lg:grid-cols-[1fr_340px]">
+      <section className="card min-w-0">
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <h1 className="text-xl font-semibold">Stock at {shop.name}</h1>
           <span className="text-sm text-slate-500">Value at cost: {formatKes(Math.round(stockValue))}</span>
+          <form className="mt-2 w-full" role="search">
+            <input className="input" type="search" name="q" defaultValue={search} placeholder="Search name or barcode" />
+          </form>
         </div>
-        <table className="w-full text-sm">
-          <thead className="text-left text-slate-500">
-            <tr><th className="py-2">Product</th><th className="text-right">In stock</th><th className="text-right">Warn at</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const q = Number(r.quantity ?? 0);
-              const low = Number(r.low ?? 0);
-              return (
-                <tr key={r.id} className="border-t border-slate-100">
-                  <td className="py-2">{r.name}</td>
-                  <td className={`text-right font-medium ${q <= 0 ? "text-red-700" : q <= low ? "text-amber-700" : ""}`}>
-                    {q} {r.unit !== "piece" && <span className="text-xs text-slate-500">{r.unit}</span>}
-                  </td>
-                  <td className="text-right">
-                    <form action={setLowLevel} className="inline-flex gap-1">
-                      <input type="hidden" name="productId" value={r.id} />
-                      <input name="level" defaultValue={low} inputMode="decimal" aria-label={`Low stock level for ${r.name}`} className="w-16 rounded border border-slate-300 px-2 py-1 text-right" />
-                      <button className="rounded px-2 text-xs text-teal-700 hover:bg-teal-50" type="submit">Set</button>
-                    </form>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="grid grid-cols-[1fr_auto] gap-x-3 py-2 text-sm font-semibold text-slate-500 md:grid-cols-[1fr_6rem_9rem]">
+          <span>Product</span>
+          <span className="text-right">In stock</span>
+          <span className="hidden text-right md:block">Warn at</span>
+        </div>
+        <ul className="text-sm">
+          {shown.map((r) => {
+            const qty = Number(r.quantity ?? 0);
+            const low = Number(r.low ?? 0);
+            return (
+              <li key={r.id} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 border-t border-slate-100 py-2 md:grid-cols-[1fr_6rem_9rem]">
+                <span className="min-w-0">{r.name}</span>
+                <span className={`text-right text-base font-semibold md:text-sm md:font-medium ${qty <= 0 ? "text-red-700" : qty <= low ? "text-amber-700" : ""}`}>
+                  {qty} {r.unit !== "piece" && <span className="text-xs text-slate-500">{r.unit}</span>}
+                </span>
+                <form action={setLowLevel} className="col-span-2 flex items-center gap-1 text-xs text-slate-500 md:col-span-1 md:justify-end">
+                  <input type="hidden" name="productId" value={r.id} />
+                  <span className="md:hidden">Warn me at</span>
+                  <input name="level" defaultValue={low} inputMode="decimal" aria-label={`Low stock level for ${r.name}`} className="w-16 rounded border border-slate-300 px-2 py-1 text-right text-sm text-slate-900" />
+                  <button className="rounded px-2 py-1 text-xs text-teal-700 hover:bg-teal-50" type="submit">Set</button>
+                </form>
+              </li>
+            );
+          })}
+          {shown.length === 0 && <li className="border-t border-slate-100 py-6 text-center text-slate-500">No matching products.</li>}
+        </ul>
       </section>
 
-      <aside className="space-y-6">
-        <section className="card">
-          <h2 className="mb-3 font-semibold">Receive or count stock</h2>
+      {/* On phones these come first, folded into two buttons, instead of under the whole list. */}
+      <aside className="order-first grid grid-cols-2 items-start gap-3 lg:order-none lg:block lg:space-y-6">
+        <FoldOnPhone title="Receive or count stock" button="+ Receive stock">
           <ActionForm action={adjustStock} resetOnSuccess className="space-y-3">
             <div>
               <label className="label" htmlFor="productId">Product</label>
@@ -94,9 +101,8 @@ export default async function StockPage() {
             </div>
             <SubmitButton>Save</SubmitButton>
           </ActionForm>
-        </section>
-        <section className="card">
-          <h2 className="mb-3 font-semibold">Recent stock changes</h2>
+        </FoldOnPhone>
+        <FoldOnPhone title="Recent stock changes" button="Recent changes">
           <ul className="space-y-2 text-sm">
             {moves.map(({ m, name }) => (
               <li key={m.id} className="flex justify-between gap-2">
@@ -108,7 +114,7 @@ export default async function StockPage() {
             ))}
             {moves.length === 0 && <li className="text-slate-500">No changes yet.</li>}
           </ul>
-        </section>
+        </FoldOnPhone>
       </aside>
     </div>
   );

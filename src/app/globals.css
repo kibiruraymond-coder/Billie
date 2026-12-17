@@ -23,7 +23,7 @@
   @apply btn border border-red-200 bg-white text-red-700 hover:bg-red-50;
 }
 @utility card {
-  @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm;
+  @apply rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5;
 }
 
 @keyframes pop {

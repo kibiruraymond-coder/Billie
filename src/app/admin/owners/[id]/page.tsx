@@ -80,7 +80,7 @@ export default async function AdminOwner({ params }: PageProps<"/admin/owners/[i
         </div>
       </div>
 
-      <section className="card grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <section className="card grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <Info label="Plan" value={PLAN_NAMES[owner.plan]} />
         <Info label="Status" value={statusLine} sub={c.status !== "free" && c.status !== "paused_by_billie" ? relDays(a.daysToDue) : undefined} />
         <Info label="Next payment" value={renewal ? formatKes(renewal) : "—"} />

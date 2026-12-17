@@ -33,10 +33,10 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
   }
 
   return (
-    <section className="card overflow-x-auto">
+    <section className="card min-w-0">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">Sales at {shop.name}</h1>
-        <div className="ml-auto flex gap-1">
+        <div className="grid w-full grid-cols-3 gap-1 text-center md:ml-auto md:flex md:w-auto">
           {(["today", "week", "month"] as const).map((k) => (
             <Link
               key={k}
@@ -54,7 +54,30 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
         </p>
         <a className="btn-secondary ml-auto" href={`/dashboard/sales/export?range=${range}`}>Download for Excel</a>
       </div>
-      <table className="w-full text-sm">
+      {/* Phones: one card per receipt. */}
+      <ul className="text-sm md:hidden">
+        {rows.map((s) => (
+          <li key={s.id} className="border-t border-slate-100">
+            <Link href={`/pos/receipt/${s.id}`} className={`flex items-center gap-3 py-2.5 ${s.status === "voided" ? "text-slate-400 line-through" : ""}`}>
+              <span className="min-w-0 flex-1">
+                <span className="font-medium text-teal-800">#{s.receiptNo}</span>{" "}
+                <span className="text-slate-500">{formatShopTime(s.createdAt)}</span>
+                <span className="block truncate text-xs text-slate-500">
+                  {s.sellerName} · {payBy.get(s.id) ?? "Cash"}
+                  {shop.etimsEnabled && s.etimsStatus !== "none" && (
+                    <span className={s.etimsStatus === "failed" ? "text-red-700" : s.etimsStatus === "pending" ? "text-amber-700" : "text-teal-700"}>
+                      {" "}· KRA {{ pending: "waiting", sent: "sent", failed: "not sent" }[s.etimsStatus]}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <span className="text-base font-semibold">{formatKes(s.totalCents)}</span>
+            </Link>
+          </li>
+        ))}
+        {rows.length === 0 && <li className="py-6 text-center text-slate-500">No sales in this period.</li>}
+      </ul>
+      <table className="hidden w-full text-sm md:table">
         <thead className="text-left text-slate-500">
           <tr><th className="py-2">Receipt</th><th>Time</th><th>Sold by</th><th>Paid by</th>{shop.etimsEnabled && <th>KRA</th>}<th className="text-right">Total</th></tr>
         </thead>
