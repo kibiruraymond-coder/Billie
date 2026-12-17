@@ -7,6 +7,7 @@ import { announcePayment, isSoundOn, markHeard, setSoundOn, subscribeSound } fro
 import { addToCart, cartTotal, setQuantity, type CartLine } from "@/lib/cart";
 import { formatKes, lineTotal } from "@/lib/money";
 import { parkFailed, readQueue, removeFromQueue } from "@/lib/offline-queue";
+import { serverVersion, takeCartAfterUpdate } from "@/lib/app-update";
 import { PayDialog, type Done } from "./PayDialog";
 import { RecentSales } from "./RecentSales";
 import { DoneDialog } from "./DoneDialog";
@@ -61,6 +62,38 @@ export function Till({
   const [showStock, setShowStock] = useState(false);
   const sound = useSyncExternalStore(subscribeSound, isSoundOn, () => true);
   const [arrived, setArrived] = useState<string | null>(null);
+
+  // After Billie reloaded itself for an update, put the cart back.
+  useEffect(() => {
+    // sessionStorage exists only in the browser, so this runs after the first render.
+    const t = setTimeout(() => {
+      const saved = takeCartAfterUpdate();
+      if (saved) {
+        setCart(saved);
+        setFlash("Billie was just updated. The items are still in the cart: take payment again.");
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+
+  // When Billie is updated on the server, reload to the new version while the till is idle,
+  // so sales never fail on an old page. A sale in progress is left alone until it is done.
+  const [updateWaiting, setUpdateWaiting] = useState(false);
+  useEffect(() => {
+    let mine: string | null = null;
+    const check = async () => {
+      const v = await serverVersion();
+      if (!v) return;
+      if (mine === null) mine = v;
+      else if (v !== mine) setUpdateWaiting(true);
+    };
+    check();
+    const t = setInterval(check, 60_000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (updateWaiting && cart.length === 0 && !paying && !done && !closing) window.location.reload();
+  }, [updateWaiting, cart.length, paying, done, closing]);
 
   // Payments made straight to the till: chime as soon as one arrives, whatever screen is open.
   useEffect(() => {
