@@ -1,82 +1,173 @@
+import { requireAdmin } from "@/lib/auth";
 import Link from "next/link";
-import { and, count, eq, gte, sum } from "drizzle-orm";
-import { db, schema } from "@/db";
-import { access, PLAN_NAMES, type AccessState } from "@/lib/billing";
-import { accountOf } from "@/lib/billing-store";
+import { describePayment } from "@/lib/billing";
+import { platformMpesaConfig } from "@/lib/billing-store";
+import { nextRenewalCents, revenueByMonth, sortByUrgency, startOfNairobiMonth, type Customer } from "@/lib/admin";
+import { loadCustomers, loadPayments, paidAllTime, paidSince } from "@/lib/admin-store";
 import { formatKes } from "@/lib/money";
-import { formatShopDate } from "@/lib/time";
+import { formatShopDate, formatShopTime } from "@/lib/time";
+import { RenewalTable, Stat, StatusBadge } from "@/components/admin/ui";
 
-const STATE_LABEL: Record<AccessState, string> = {
-  free: "Free",
-  active: "Paid",
-  due_soon: "Due soon",
-  grace: "Overdue",
-  locked: "Paused",
-};
-const STATE_STYLE: Record<AccessState, string> = {
-  free: "bg-slate-100 text-slate-700",
-  active: "bg-teal-100 text-teal-800",
-  due_soon: "bg-amber-100 text-amber-900",
-  grace: "bg-red-100 text-red-800",
-  locked: "bg-red-700 text-white",
-};
+const DAY = 86_400_000;
 
-export default async function AdminHome() {
-  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1) - 3 * 3600_000);
-  const [owners, shopCounts, [received]] = await Promise.all([
-    db.select().from(schema.owners).orderBy(schema.owners.id),
-    db.select({ ownerId: schema.shops.ownerId, n: count() }).from(schema.shops).groupBy(schema.shops.ownerId),
-    db
-      .select({ total: sum(schema.billingPayments.amountCents) })
-      .from(schema.billingPayments)
-      .where(and(eq(schema.billingPayments.status, "paid"), gte(schema.billingPayments.paidAt, monthStart))),
+export default async function AdminDashboard() {
+  await requireAdmin();
+  const now = new Date();
+  const thisMonth = startOfNairobiMonth(now);
+  const lastMonth = startOfNairobiMonth(now, 1);
+  const yearAgo = startOfNairobiMonth(now, 11);
+  const yearStart = new Date(Date.UTC(new Date(now.getTime() + 3 * 3600_000).getUTCFullYear(), 0, 1) - 3 * 3600_000);
+  const [customers, paid12, allTime, recent, mpesa] = await Promise.all([
+    loadCustomers(undefined, now),
+    paidSince(yearAgo < yearStart ? yearAgo : yearStart),
+    paidAllTime(),
+    loadPayments({ limit: 8 }),
+    platformMpesaConfig(),
   ]);
-  const shops = new Map(shopCounts.map((s) => [s.ownerId, s.n]));
-  const rows = owners.map((o) => ({ o, a: access(accountOf(o)) }));
-  const tally = (s: AccessState) => rows.filter((r) => r.a.state === s).length;
-  // Most urgent first.
-  const order: AccessState[] = ["locked", "grace", "due_soon", "active", "free"];
-  rows.sort((x, y) => order.indexOf(x.a.state) - order.indexOf(y.a.state) || x.a.dueAt.getTime() - y.a.dueAt.getTime());
+
+  const sumFrom = (from: Date, to?: Date) => paid12.filter((p) => p.paidAt >= from && (!to || p.paidAt < to)).reduce((s, p) => s + p.amountCents, 0);
+  const months = revenueByMonth(paid12, 12, now);
+  const top = Math.max(1, ...months.map((m) => m.cents));
+  const n = (f: (c: Customer) => boolean) => customers.filter(f).length;
+
+  const in30 = now.getTime() + 30 * DAY;
+  const upcoming = customers.filter(
+    (c) => ["paid", "due_soon"].includes(c.status) && c.access.dueAt.getTime() <= in30 && nextRenewalCents(c) !== null,
+  );
+  const expected30 = upcoming.reduce((s, c) => s + (nextRenewalCents(c) ?? 0), 0);
+  const attention = sortByUrgency(
+    customers.filter((c) => ["paused", "overdue", "due_soon"].includes(c.status) || (c.status === "trying" && c.access.daysToDue <= 3)),
+  );
+  const newest = [...customers].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 5);
+  const newThisMonth = n((c) => c.createdAt >= thisMonth);
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Accounts</h1>
-      <div className="grid gap-4 sm:grid-cols-5">
-        <Stat label="Accounts" value={String(owners.length)} />
-        <Stat label="Paid" value={String(rows.filter((r) => r.o.plan !== "none" && (r.a.state === "active" || r.a.state === "due_soon")).length)} />
-        <Stat label="Overdue" value={String(tally("grace"))} />
-        <Stat label="Paused" value={String(tally("locked"))} />
-        <Stat label="Received this month" value={formatKes(Number(received?.total ?? 0))} />
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Dashboard</h1>
+        <div className="flex gap-2">
+          <Link href="/admin/customers" className="btn-secondary">Find a customer</Link>
+          <a href="/admin/customers/export" className="btn-secondary">Export customers to Excel</a>
+        </div>
       </div>
-      <section className="card overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="text-left text-slate-500">
-            <tr><th className="py-1">Business</th><th>Owner</th><th>Phone</th><th>Shops</th><th>Plan</th><th>Status</th><th>Due</th></tr>
-          </thead>
-          <tbody>
-            {rows.map(({ o, a }) => (
-              <tr key={o.id} className="border-t border-slate-100">
-                <td className="py-1.5"><Link className="font-medium text-teal-700" href={`/admin/owners/${o.id}`}>{o.businessName}</Link></td>
-                <td>{o.name}<div className="text-xs text-slate-500">{o.email}</div></td>
-                <td>{o.phone ?? "—"}</td>
-                <td>{shops.get(o.id) ?? 0}</td>
-                <td>{PLAN_NAMES[o.plan]}</td>
-                <td><span className={`rounded px-2 py-0.5 text-xs font-semibold ${STATE_STYLE[a.state]}`}>{o.plan === "none" && a.canUse && a.state !== "grace" ? "Trying" : STATE_LABEL[a.state]}</span></td>
-                <td>{a.state === "free" ? "—" : formatShopDate(a.dueAt)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-    </div>
-  );
-}
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="card">
-      <div className="text-sm text-slate-500">{label}</div>
-      <div className="text-xl font-semibold">{value}</div>
+      {!mpesa && (
+        <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+          Customers can&apos;t pay from inside Billie yet, so their Billing page says &quot;Contact Billie to pay&quot;.{" "}
+          <Link href="/admin/settings" className="font-semibold underline">Add your M-Pesa (Daraja) keys</Link> to switch on the M-Pesa prompt.
+          Until then, record money they send you on the customer&apos;s page.
+        </p>
+      )}
+
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Stat label="Received this month" value={formatKes(sumFrom(thisMonth))} tone="teal" href="/admin/payments?period=this_month" />
+        <Stat label="Last month" value={formatKes(sumFrom(lastMonth, thisMonth))} href="/admin/payments?period=last_month" />
+        <Stat label="This year" value={formatKes(sumFrom(yearStart))} href="/admin/payments?period=this_year" />
+        <Stat label="All time" value={formatKes(allTime)} href="/admin/payments?period=all" />
+      </section>
+
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
+        <Stat label="Customers" value={String(customers.length)} sub={`${newThisMonth} new this month`} href="/admin/customers" />
+        <Stat label="Paid up" value={String(n((c) => c.status === "paid"))} tone="teal" href="/admin/customers?status=paid" />
+        <Stat label="On free week" value={String(n((c) => c.status === "trying"))} href="/admin/customers?status=trying" />
+        <Stat label="Due soon" value={String(n((c) => c.status === "due_soon"))} tone="amber" href="/admin/customers?status=due_soon" />
+        <Stat label="Overdue" value={String(n((c) => c.status === "overdue"))} tone="red" href="/admin/customers?status=overdue" />
+        <Stat label="Paused" value={String(n((c) => c.status === "paused" || c.status === "paused_by_billie"))} tone="red" href="/admin/customers?status=paused" />
+      </section>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section className="card lg:col-span-2">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="font-semibold">Money received, last 12 months</h2>
+            <span className="text-sm text-slate-500">Expected next 30 days: <b className="text-slate-800">{formatKes(expected30)}</b></span>
+          </div>
+          <div className="flex h-44 items-end gap-1.5" role="img" aria-label="Money received each month">
+            {months.map((m) => (
+              <div key={m.label} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={`${m.label}: ${formatKes(m.cents)}`}>
+                {m.cents > 0 && <span className="text-[10px] text-slate-600">{Math.round(m.cents / 100_000)}k</span>}
+                <div className="w-full rounded-t bg-teal-600" style={{ height: `${(m.cents / top) * 80}%`, minHeight: m.cents > 0 ? 2 : 0 }} />
+                <span className="text-[10px] text-slate-500">{m.label}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="card">
+          <h2 className="mb-3 font-semibold">Customers by plan</h2>
+          <ul className="space-y-2 text-sm">
+            {([
+              ["owned", "Bought Billie"],
+              ["monthly", "Monthly"],
+              ["try_to_buy", "Try before buying"],
+              ["none", "No plan yet"],
+              ["free", "Free"],
+            ] as const).map(([plan, label]) => (
+              <li key={plan}>
+                <Link href={`/admin/customers?plan=${plan}`} className="flex justify-between hover:text-teal-700">
+                  <span>{label}</span>
+                  <b>{n((c) => c.plan === plan)}</b>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      <section className="card overflow-x-auto">
+        <div className="mb-3 flex items-baseline justify-between">
+          <h2 className="font-semibold">Needs attention</h2>
+          <Link href="/admin/renewals" className="text-sm text-teal-700">All renewals →</Link>
+        </div>
+        <RenewalTable list={attention} />
+      </section>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="card overflow-x-auto">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="font-semibold">Latest payments</h2>
+            <Link href="/admin/payments" className="text-sm text-teal-700">All payments →</Link>
+          </div>
+          {recent.length === 0 ? (
+            <p className="text-sm text-slate-500">No payments yet.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <tbody>
+                {recent.map((p) => (
+                  <tr key={p.id} className="border-t border-slate-100 first:border-0">
+                    <td className="py-1.5">
+                      <Link href={`/admin/owners/${p.ownerId}`} className="font-medium text-teal-700 hover:underline">{p.businessName ?? "?"}</Link>
+                      <div className="text-xs text-slate-500">{formatShopTime(p.paidAt ?? p.createdAt)} · {describePayment(p.kind, p.units)}</div>
+                    </td>
+                    <td className="text-xs">{p.status === "paid" ? "" : p.status}</td>
+                    <td className="text-right font-medium">{formatKes(p.amountCents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="card overflow-x-auto">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="font-semibold">Newest sign-ups</h2>
+            <Link href="/admin/customers?sort=newest" className="text-sm text-teal-700">All customers →</Link>
+          </div>
+          <table className="w-full text-sm">
+            <tbody>
+              {newest.map((c) => (
+                <tr key={c.id} className="border-t border-slate-100 first:border-0">
+                  <td className="py-1.5">
+                    <Link href={`/admin/owners/${c.id}`} className="font-medium text-teal-700 hover:underline">{c.businessName}</Link>
+                    <div className="text-xs text-slate-500">{c.name} · {c.phone ?? c.email}</div>
+                  </td>
+                  <td className="text-xs text-slate-500">{formatShopDate(c.createdAt)}</td>
+                  <td className="text-right"><StatusBadge status={c.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </div>
     </div>
   );
 }

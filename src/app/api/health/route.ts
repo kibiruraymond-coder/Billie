@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import mysql from "mysql2/promise";
 import { migrationsFolder, runMigrations } from "@/db/migrate";
+import { adminEmails } from "@/lib/billing-store";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,8 @@ export async function GET() {
       SESSION_SECRET: (process.env.SESSION_SECRET ?? "").length >= 32,
       SECRETS_KEY: !!process.env.SECRETS_KEY,
       APP_URL: process.env.APP_URL ?? null,
+      // How many admin emails the server can see (not the emails themselves).
+      BILLIE_ADMIN_EMAILS: adminEmails().length,
     },
     migrationsFolder: fs.existsSync(path.join(migrationsFolder(), "meta", "_journal.json")),
   };

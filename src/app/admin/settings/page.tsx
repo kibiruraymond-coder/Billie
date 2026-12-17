@@ -1,9 +1,11 @@
+import { requireAdmin } from "@/lib/auth";
 import { getPlatformSettings, billingCallbackUrl } from "@/lib/billing-store";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { adminUpdateMpesa } from "../actions";
 
 export default async function AdminSettings() {
+  await requireAdmin();
   const s = await getPlatformSettings();
   const saved = !!s?.mpesaConsumerKeyEnc;
   return (

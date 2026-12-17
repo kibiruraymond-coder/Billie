@@ -16,6 +16,7 @@ export function accountOf(o: Owner): Account {
     createdAt: o.createdAt,
     trialMonthsPaid: o.trialMonthsPaid,
     buyCreditCents: o.buyCreditCents,
+    paused: o.pausedAt !== null && o.pausedAt !== undefined,
   };
 }
 
@@ -29,6 +30,7 @@ export async function getOwnerAccess(ownerId: number, now = new Date()) {
 export async function lockedMessage(ownerId: number): Promise<string | null> {
   const a = await getOwnerAccess(ownerId);
   if (!a || a.canUse) return null;
+  if (a.pausedByBillie) return "Billie is paused for this shop. The owner should contact Billie.";
   return "Billie is paused for this shop because the subscription is unpaid. The owner can pay in Billing to carry on.";
 }
 
@@ -235,11 +237,15 @@ export async function billingHistory(ownerId: number, limit = 50) {
 
 // ---- Platform admin (Kibiru) ----
 
-/** Emails in BILLIE_ADMIN_EMAILS (comma separated) can open /admin. */
-export function isAdminEmail(email: string) {
-  const list = (process.env.BILLIE_ADMIN_EMAILS || "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
+/** Emails in BILLIE_ADMIN_EMAILS (separated by commas, semicolons or spaces; quotes ignored). */
+export function adminEmails(): string[] {
+  return (process.env.BILLIE_ADMIN_EMAILS || "")
+    .split(/[,;\s]+/)
+    .map((e) => e.trim().replace(/^["'<]+|[">']+$/g, "").toLowerCase())
     .filter(Boolean);
-  return list.includes(email.toLowerCase());
+}
+
+/** Emails in BILLIE_ADMIN_EMAILS can open /admin. */
+export function isAdminEmail(email: string) {
+  return adminEmails().includes(email.trim().toLowerCase());
 }

@@ -5,6 +5,7 @@ import type { CartLine } from "@/lib/cart";
 import { formatKes, toCents } from "@/lib/money";
 import { addToQueue, isNetworkError, newClientId } from "@/lib/offline-queue";
 import { announcePayment } from "@/lib/chime";
+import { appWasUpdated, reloadKeepingCart } from "@/lib/app-update";
 
 export type Done = {
   saleId: number | null; // null when saved offline
@@ -20,6 +21,12 @@ export type Done = {
 };
 
 type Tab = "cash" | "prompt" | "till" | "code";
+
+/** The message for a sale the server failed on, with the reason so it can be looked into. */
+function saveFailed(e: unknown) {
+  const why = e instanceof Error && e.message ? ` (${e.message.slice(0, 120)})` : "";
+  return `The sale could not be saved. Reload the page (F5) and try again.${why}`;
+}
 
 export function PayDialog({
   totalCents,
@@ -81,14 +88,15 @@ export function PayDialog({
       if (r.ok) onDone({ ...r, method: "mpesa", mpesaCode: code.toUpperCase(), cashCents: cashPart });
       else setError(r.error);
     } catch (e) {
-      if (isNetworkError(e)) saveOffline({ method: "mpesa", code: code.toUpperCase(), cashCents: cashPart || undefined });
-      else setError("The sale could not be saved. Try again.");
+      if (appWasUpdated(e)) reloadKeepingCart(cart);
+      else if (isNetworkError(e)) saveOffline({ method: "mpesa", code: code.toUpperCase(), cashCents: cashPart || undefined });
+      else setError(saveFailed(e));
     }
   }
 
   return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Take payment">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Take payment">
+      <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:max-h-[90vh] sm:rounded-2xl shadow-xl">
         <div className="flex items-baseline justify-between">
           <h2 className="text-lg font-semibold">Take payment</h2>
           <span className="text-2xl font-bold">{formatKes(totalCents)}</span>
@@ -119,14 +127,15 @@ export function PayDialog({
               if (r.ok) onDone({ ...r, method: "cash" });
               else setError(r.error);
             } catch (e) {
-              if (isNetworkError(e)) saveOffline({ method: "cash", tenderedCents: tendered });
-              else setError("The sale could not be saved. Try again.");
+              if (appWasUpdated(e)) reloadKeepingCart(cart);
+              else if (isNetworkError(e)) saveOffline({ method: "cash", tenderedCents: tendered });
+              else setError(saveFailed(e));
             }
           }} />
         )}
         {tab === "prompt" && (
           mpesaEnabled ? (
-            <PromptPay totalCents={mpesaCents} cashCents={cashPart} lines={lines} onCancel={onCancel} setError={setError} onPaid={onDone} />
+            <PromptPay totalCents={mpesaCents} cashCents={cashPart} lines={lines} onCancel={onCancel} setError={setError} onPaid={onDone} onAppUpdated={() => reloadKeepingCart(cart)} />
           ) : (
             <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
               M-Pesa prompts are not set up for this shop. The owner can add them in Shop settings. Meanwhile, use the M-Pesa code tab.
@@ -139,7 +148,8 @@ export function PayDialog({
               const r = await completeTillPaymentSale({ lines, paymentId, cashCents: cashPart });
               if (r.ok) onDone({ saleId: r.saleId, receiptNo: r.receiptNo, totalCents: r.totalCents, changeCents: 0, method: "mpesa", mpesaCode: r.mpesaCode, payerName: r.payerName, cashCents: cashPart });
               else setError(r.error);
-            } catch {
+            } catch (e) {
+              if (appWasUpdated(e)) return reloadKeepingCart(cart);
               setError("No internet connection. Check the customer's M-Pesa message and use the M-Pesa code tab.");
             }
           }} />
@@ -239,7 +249,9 @@ function PromptPay({
   onCancel,
   setError,
   onPaid,
+  onAppUpdated,
 }: {
+  onAppUpdated: () => void;
   /** What M-Pesa must cover (the whole total, or what's left after cash). */
   totalCents: number;
   cashCents: number;
@@ -286,7 +298,8 @@ function PromptPay({
         const r = await startMpesa({ lines, phone, cashCents });
         if (r.ok) setRequestId(r.requestId);
         else setError(r.error);
-      } catch {
+      } catch (e) {
+        if (appWasUpdated(e)) return onAppUpdated();
         setError("No internet connection. Ask the customer to pay to the till, then use the M-Pesa code tab.");
       }
     });

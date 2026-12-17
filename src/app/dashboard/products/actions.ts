@@ -1,5 +1,5 @@
 "use server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -9,7 +9,8 @@ import { getBackOffice } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { toCents } from "@/lib/money";
 import { changeStock } from "@/lib/sales";
-import { deleteProducts } from "@/lib/products";
+import { deleteProducts, mergeDuplicates } from "@/lib/products";
+import { matchImportRow } from "@/lib/product-match";
 
 const productSchema = z.object({
   name: z.string().min(1, "Enter the product name").max(160),
@@ -121,13 +122,28 @@ export async function updateProduct(_: FormState, fd: FormData): Promise<FormSta
 /**
  * Bulk import from pasted spreadsheet rows:
  * name, barcode, price, cost, stock, category  (comma or tab separated)
+ * A product Billie already has (same barcode, or same name) is updated, not added
+ * again: its price, and its buying price and category when the file has them.
+ * Stock is only added for new products, so importing a file twice can't double it.
  */
 export async function importProducts(_: FormState, fd: FormData): Promise<FormState> {
   const { owner, shop } = await getBackOffice();
   await assertWritable(owner.id);
   const text = str(fd, "rows");
   const rows = text.split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
+  const existing = await db
+    .select({
+      id: schema.products.id,
+      name: schema.products.name,
+      barcode: schema.products.barcode,
+      priceCents: schema.products.priceCents,
+    })
+    .from(schema.products)
+    .where(and(eq(schema.products.ownerId, owner.id), isNull(schema.products.deletedAt)))
+    .orderBy(schema.products.id);
+  const used = new Set<number>();
   let added = 0;
+  let updated = 0;
   const problems: string[] = [];
   for (const [i, row] of rows.entries()) {
     const cols = row.split(row.includes("\t") ? "\t" : ",").map((c) => c.trim());
@@ -136,6 +152,18 @@ export async function importProducts(_: FormState, fd: FormData): Promise<FormSt
     const priceCents = toCents(price ?? "");
     if (!name || !(priceCents > 0)) {
       problems.push(`Line ${i + 1}: needs a name and a price`);
+      continue;
+    }
+    const costCents = cost ? Math.max(0, toCents(cost) || 0) : 0;
+    const match = matchImportRow(existing, { name, barcode: barcode || undefined, priceCents }, used);
+    if (match) {
+      used.add(match.id);
+      const set: Partial<typeof schema.products.$inferInsert> = { priceCents };
+      if (costCents > 0) set.costCents = costCents;
+      if (category) set.categoryId = await categoryId(owner.id, category);
+      if (barcode && !match.barcode && !(await barcodeTaken(owner.id, barcode))) set.barcode = barcode;
+      await db.update(schema.products).set(set).where(eq(schema.products.id, match.id));
+      updated++;
       continue;
     }
     if (await barcodeTaken(owner.id, barcode || undefined)) {
@@ -147,9 +175,10 @@ export async function importProducts(_: FormState, fd: FormData): Promise<FormSt
       name,
       barcode: barcode || null,
       priceCents,
-      costCents: cost ? Math.max(0, toCents(cost) || 0) : 0,
+      costCents,
       categoryId: await categoryId(owner.id, category || undefined),
     });
+    used.add(res.insertId);
     await db.insert(schema.stock).values({ shopId: shop.id, productId: res.insertId, quantity: 0 });
     const q = Number(qty);
     if (q > 0) {
@@ -158,8 +187,21 @@ export async function importProducts(_: FormState, fd: FormData): Promise<FormSt
     added++;
   }
   revalidatePath("/dashboard/products");
-  if (problems.length) return { error: `Added ${added}. Skipped: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? "…" : ""}` };
-  return { ok: `Added ${added} products` };
+  revalidatePath("/dashboard/stock");
+  const done = [`Added ${added}`, updated ? `updated ${updated} you already had` : ""].filter(Boolean).join(", ");
+  if (problems.length) return { error: `${done}. Skipped: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? "…" : ""}` };
+  return { ok: `${done}.` };
+}
+
+/** Joins products saved more than once back into one. */
+export async function mergeDuplicatesAction(): Promise<FormState> {
+  const owner = await requireWritableOwner();
+  const { products, removed } = await mergeDuplicates(owner.id);
+  revalidatePath("/dashboard/products");
+  revalidatePath("/dashboard/stock");
+  return removed
+    ? { ok: `Merged ${products} product${products === 1 ? "" : "s"} that were listed more than once (${removed} extra cop${removed === 1 ? "y" : "ies"} removed). Sales and stock were kept.` }
+    : { ok: "No duplicate products found" };
 }
 
 /** Deletes the ticked products (or the one product on its edit page). */

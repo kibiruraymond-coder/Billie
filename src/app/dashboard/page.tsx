@@ -24,7 +24,7 @@ export default async function Overview() {
         <p className="text-sm text-slate-500">{shop.name} · today</p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <Stat label="Sales today" value={formatKes(summary.totalCents)} />
         <Stat label="Profit today" value={formatKes(summary.profitCents)} />
         <Stat label="Receipts today" value={String(summary.count)} />
@@ -94,7 +94,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="card">
       <div className="text-sm text-slate-500">{label}</div>
-      <div className="mt-1 text-2xl font-semibold">{value}</div>
+      <div className="mt-1 text-xl font-semibold sm:text-2xl">{value}</div>
     </div>
   );
 }
