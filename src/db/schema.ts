@@ -33,6 +33,10 @@ export const owners = mysqlTable(
     trialMonthsPaid: int("trial_months_paid").notNull().default(0),
     // Paid on try-to-buy months, taken off the price when they buy Billie.
     buyCreditCents: int("buy_credit_cents").notNull().default(0),
+    // Set when Billie's admin pauses the account by hand: read-only until unpaused, whatever is paid.
+    pausedAt: timestamp("paused_at"),
+    // Billie admin's private notes about this customer. Owners never see it.
+    adminNote: text("admin_note"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [uniqueIndex("owners_email_uq").on(t.email)],

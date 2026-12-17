@@ -9,6 +9,8 @@ export type Account = {
   createdAt: Date;
   trialMonthsPaid: number;
   buyCreditCents: number;
+  /** Paused by Billie's admin: read-only whatever has been paid. */
+  paused?: boolean;
 };
 
 /** Prices in cents (KES). */
@@ -68,6 +70,8 @@ export type Access = {
   daysToLock: number;
   /** Sales and changes are allowed. */
   canUse: boolean;
+  /** Read-only because Billie's admin paused it, not because of an unpaid bill. */
+  pausedByBillie: boolean;
 };
 
 export function access(a: Account, now = new Date()): Access {
@@ -76,12 +80,13 @@ export function access(a: Account, now = new Date()): Access {
   const daysToDue = Math.ceil((due.getTime() - now.getTime()) / DAY);
   const daysToLock = Math.ceil((lockAt.getTime() - now.getTime()) / DAY);
   let state: AccessState;
-  if (a.plan === "free") state = "free";
+  if (a.paused) state = "locked";
+  else if (a.plan === "free") state = "free";
   else if (now >= lockAt) state = "locked";
   else if (now >= due) state = "grace";
   else if (due.getTime() - now.getTime() <= REMIND_DAYS * DAY) state = "due_soon";
   else state = "active";
-  return { state, dueAt: due, lockAt, daysToDue, daysToLock, canUse: state !== "locked" };
+  return { state, dueAt: due, lockAt, daysToDue, daysToLock, canUse: state !== "locked", pausedByBillie: !!a.paused };
 }
 
 export type Purchase = { kind: "months"; count: number } | { kind: "buy" } | { kind: "year"; count: number };

@@ -16,6 +16,7 @@ export function accountOf(o: Owner): Account {
     createdAt: o.createdAt,
     trialMonthsPaid: o.trialMonthsPaid,
     buyCreditCents: o.buyCreditCents,
+    paused: o.pausedAt !== null && o.pausedAt !== undefined,
   };
 }
 
@@ -29,6 +30,7 @@ export async function getOwnerAccess(ownerId: number, now = new Date()) {
 export async function lockedMessage(ownerId: number): Promise<string | null> {
   const a = await getOwnerAccess(ownerId);
   if (!a || a.canUse) return null;
+  if (a.pausedByBillie) return "Billie is paused for this shop. The owner should contact Billie.";
   return "Billie is paused for this shop because the subscription is unpaid. The owner can pay in Billing to carry on.";
 }
 
