@@ -1,4 +1,5 @@
 "use server";
+import { createHash, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
@@ -6,6 +7,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { clearCookie, setOwnerSession } from "@/lib/session";
 import { str, type FormState } from "@/lib/form";
+import { isAdminEmail } from "@/lib/billing-store";
 
 const signupSchema = z.object({
   name: z.string().min(2, "Enter your name"),
@@ -63,4 +65,40 @@ export async function login(_: FormState, fd: FormData): Promise<FormState> {
 export async function logout() {
   await clearCookie("owner");
   redirect("/login");
+}
+
+/**
+ * Lets Billie's admin back in without email: only works while BILLIE_ADMIN_RESET_CODE is set
+ * in the hosting settings (so only someone with hosting access can use it), and only for
+ * emails in BILLIE_ADMIN_EMAILS. Creates the admin's account if it doesn't exist yet.
+ */
+export async function adminReset(_: FormState, fd: FormData): Promise<FormState> {
+  const expected = (process.env.BILLIE_ADMIN_RESET_CODE ?? "").trim();
+  if (expected.length < 12) return { error: "Resetting is switched off. Set BILLIE_ADMIN_RESET_CODE (at least 12 characters) in the hosting settings, then redeploy." };
+  const code = str(fd, "code");
+  const a = createHash("sha256").update(code).digest();
+  const b = createHash("sha256").update(expected).digest();
+  if (!timingSafeEqual(a, b)) {
+    await new Promise((r) => setTimeout(r, 1500));
+    return { error: "That reset code is wrong" };
+  }
+  const email = str(fd, "email").toLowerCase();
+  if (!isAdminEmail(email)) return { error: "That email is not in BILLIE_ADMIN_EMAILS" };
+  const password = str(fd, "password");
+  if (password.length < 8) return { error: "Password must be at least 8 characters" };
+  const passwordHash = await bcrypt.hash(password, 10);
+  const [existing] = await db.select({ id: schema.owners.id }).from(schema.owners).where(eq(schema.owners.email, email));
+  let ownerId: number;
+  if (existing) {
+    await db.update(schema.owners).set({ passwordHash }).where(eq(schema.owners.id, existing.id));
+    ownerId = existing.id;
+  } else {
+    ownerId = await db.transaction(async (tx) => {
+      const [o] = await tx.insert(schema.owners).values({ name: "Billie admin", businessName: "Billie", email, passwordHash, plan: "free" });
+      await tx.insert(schema.shops).values({ ownerId: o.insertId, name: "Billie" });
+      return o.insertId;
+    });
+  }
+  await setOwnerSession({ ownerId });
+  redirect("/admin");
 }
