@@ -1,9 +1,12 @@
 "use client";
 import { useRef, useState } from "react";
-import { pickSheet, rowsToImportText, type Cell } from "@/lib/spreadsheet-import";
+import { pickSheet, rowsToImportText } from "@/lib/spreadsheet-import";
+import { parseCsv, readXlsx, type Sheet } from "@/lib/xlsx-reader";
+
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /**
- * A "+" button that opens a whole Excel (.xlsx/.xls) or CSV file from the phone
+ * A "+" button that opens a whole Excel (.xlsx) or CSV file from the phone
  * or computer, reads it in the browser, puts the products into the import box
  * and submits the import form it sits in.
  */
@@ -16,12 +19,21 @@ export function SpreadsheetFileButton({ textareaName = "rows" }: { textareaName?
     setBusy(true);
     setMsg({ text: `Reading ${file.name}…` });
     try {
-      const XLSX = await import("xlsx");
-      const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
-      const sheets = wb.SheetNames.map((name) => ({
-        name,
-        rows: XLSX.utils.sheet_to_json<Cell[]>(wb.Sheets[name], { header: 1, raw: true, defval: null }),
-      }));
+      const lower = file.name.toLowerCase();
+      if (file.size > MAX_FILE_BYTES) {
+        setMsg({ text: `${file.name} is too big. Keep the file under 20 MB.`, bad: true });
+        return;
+      }
+      if (lower.endsWith(".xls")) {
+        setMsg({ text: `${file.name} is an old Excel file. Save it as .xlsx or .csv and try again.`, bad: true });
+        return;
+      }
+      let sheets: Sheet[];
+      if (lower.endsWith(".csv") || file.type === "text/csv") {
+        sheets = [{ name: file.name, rows: parseCsv(await file.text()) }];
+      } else {
+        sheets = await readXlsx(await file.arrayBuffer());
+      }
       const sheet = pickSheet(sheets);
       const { text, count } = rowsToImportText(sheet?.rows ?? []);
       if (!count) {
@@ -48,7 +60,7 @@ export function SpreadsheetFileButton({ textareaName = "rows" }: { textareaName?
         ref={input}
         type="file"
         className="hidden"
-        accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+        accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) onFile(f);

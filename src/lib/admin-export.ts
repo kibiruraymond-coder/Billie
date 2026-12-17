@@ -1,4 +1,4 @@
-import * as XLSX from "xlsx";
+import { writeXlsx } from "@/lib/xlsx-writer";
 import { describePayment } from "./billing";
 import { STATUS_LABEL, type Customer } from "./admin";
 
@@ -8,11 +8,8 @@ function day(d: Date | null | undefined) {
 }
 
 function book(name: string, header: string[], rows: (string | number | null)[][], widths: number[]): Buffer {
-  const sheet = XLSX.utils.aoa_to_sheet([header, ...rows]);
-  sheet["!cols"] = widths.map((wch) => ({ wch }));
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, sheet, name);
-  return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  const file = writeXlsx([{ name, rows: [header, ...rows], colWidths: widths }]);
+  return Buffer.from(file.buffer, file.byteOffset, file.byteLength);
 }
 
 export const CUSTOMER_HEADER = [
