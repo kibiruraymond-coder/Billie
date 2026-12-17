@@ -28,8 +28,8 @@ export function StockList({ products, onClose }: { products: Item[]; onClose: ()
   const lowCount = products.filter((p) => (p.stock ?? 0) <= p.low).length;
 
   return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Stock">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-5 shadow-xl">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Stock">
+      <div className="flex h-[92dvh] w-full max-w-2xl flex-col rounded-t-2xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl">
         <div className="flex items-center gap-3">
           <h2 className="text-lg font-semibold">Stock</h2>
           <span className="text-sm text-slate-500">{products.length} products</span>
