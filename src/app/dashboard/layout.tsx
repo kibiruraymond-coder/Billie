@@ -43,6 +43,7 @@ export default async function DashboardLayout({ children }: LayoutProps<"/dashbo
 
 function billingNotice(plan: string, b: ReturnType<typeof access>): { text: string; urgent: boolean } | null {
   const due = formatShopDate(b.dueAt);
+  if (b.state === "locked" && b.pausedByBillie) return { text: "Billie is paused on your account. Please contact Billie.", urgent: true };
   if (b.state === "locked") return { text: "Billie is paused: your shops can't sell or make changes until you pay.", urgent: true };
   if (b.state === "grace") return { text: `Your Billie payment was due on ${due}. Pay by ${formatShopDate(b.lockAt)} to keep selling.`, urgent: true };
   if (plan === "none") return { text: `Welcome to Billie! Choose a plan by ${due} to keep using it.`, urgent: false };

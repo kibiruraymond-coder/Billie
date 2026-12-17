@@ -33,7 +33,7 @@ export default async function BillingPage({ searchParams }: PageProps<"/dashboar
 
   const status =
     a.state === "free" ? "Free" :
-    a.state === "locked" ? "Paused (unpaid)" :
+    a.state === "locked" ? (a.pausedByBillie ? "Paused by Billie" : "Paused (unpaid)") :
     a.state === "grace" ? `Overdue: pay by ${formatShopDate(a.lockAt)}` :
     `Paid until ${formatShopDate(a.dueAt)}`;
 
@@ -41,7 +41,7 @@ export default async function BillingPage({ searchParams }: PageProps<"/dashboar
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Billing</h1>
 
-      {locked && a.state === "locked" && (
+      {locked && a.state === "locked" && !a.pausedByBillie && (
         <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
           Your account is paused because the Billie payment is overdue. You can still look at your records. Pay below and everything works again straight away.
         </p>

@@ -50,6 +50,13 @@
       "when": 1797273451456,
       "tag": "0006_split_pay_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1797490203054,
+      "tag": "0007_admin_pause_notes",
+      "breakpoints": true
     }
   ]
 }
