@@ -8,7 +8,8 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ProductFields } from "@/components/ProductFields";
 import { SpreadsheetFileButton } from "@/components/SpreadsheetFileButton";
 import { ProductDeleteForm } from "@/components/ProductDelete";
-import { createProduct, importProducts } from "./actions";
+import { findDuplicates } from "@/lib/products";
+import { createProduct, importProducts, mergeDuplicatesAction } from "./actions";
 
 export default async function ProductsPage({ searchParams }: PageProps<"/dashboard/products">) {
   const { owner, shop } = await getBackOffice();
@@ -37,6 +38,8 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
     )
     .orderBy(schema.products.name)
     .limit(500);
+  const dupGroups = await findDuplicates(owner.id);
+  const extraCopies = dupGroups.reduce((n, g) => n + g.length - 1, 0);
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
@@ -48,6 +51,18 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
           </form>
           <a className="btn-secondary" href="/dashboard/products/export" download>Export to Excel</a>
         </div>
+        {dupGroups.length > 0 && (
+          <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <p className="mb-2">
+              {dupGroups.length} product{dupGroups.length === 1 ? " is" : "s are"} listed more than once ({extraCopies} extra
+              cop{extraCopies === 1 ? "y" : "ies"}, same name and price). Merging joins each one back into a single product and
+              keeps its sales and stock.
+            </p>
+            <ActionForm action={mergeDuplicatesAction}>
+              <SubmitButton pendingText="Merging…">Merge duplicate products</SubmitButton>
+            </ActionForm>
+          </div>
+        )}
         {rows.length === 0 ? (
           <p className="text-sm text-slate-500">No products yet. Add your first one on the right, or paste a list from a spreadsheet.</p>
         ) : (
