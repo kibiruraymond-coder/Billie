@@ -12,7 +12,7 @@ export function Stat({ label, value, sub, href, tone }: { label: string; value: 
   const body = (
     <>
       <div className="text-sm text-slate-500">{label}</div>
-      <div className={`text-2xl font-semibold ${color}`}>{value}</div>
+      <div className={`text-xl font-semibold sm:text-2xl ${color}`}>{value}</div>
       {sub && <div className="text-xs text-slate-500">{sub}</div>}
     </>
   );
@@ -54,7 +54,28 @@ export function WhatsAppButton({ c, small }: { c: Customer; small?: boolean }) {
 export function CustomerTable({ list, showActivity = true }: { list: Customer[]; showActivity?: boolean }) {
   if (list.length === 0) return <p className="text-sm text-slate-500">No customers here.</p>;
   return (
-    <table className="w-full text-sm">
+    <>
+    {/* Phones: one card per customer. */}
+    <ul className="text-sm md:hidden">
+      {list.map((c) => (
+        <li key={c.id} className="border-t border-slate-100 py-3 first:border-0">
+          <div className="flex items-start justify-between gap-2">
+            <Link className="font-medium text-teal-700 hover:underline" href={`/admin/owners/${c.id}`}>{c.businessName}</Link>
+            <StatusBadge status={c.status} />
+          </div>
+          <div className="text-xs text-slate-500">
+            {c.name} · {c.phone ? <a className="underline" href={`tel:${c.phone}`}>{c.phone}</a> : c.email}
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-600">
+            <span>{c.planName}</span>
+            <span>Until {dueText(c)}{c.status !== "free" && c.status !== "paused_by_billie" && ` (${relDays(c.access.daysToDue)})`}</span>
+            <span>Paid {formatKes(c.totalPaidCents)}</span>
+            {showActivity && <span>{c.sales30} sales in 30 days</span>}
+          </div>
+        </li>
+      ))}
+    </ul>
+    <table className="hidden w-full text-sm md:table">
       <thead className="text-left text-slate-500">
         <tr>
           <th className="py-1">Business</th>
@@ -94,13 +115,36 @@ export function CustomerTable({ list, showActivity = true }: { list: Customer[];
         ))}
       </tbody>
     </table>
+    </>
   );
 }
 
 export function RenewalTable({ list }: { list: Customer[] }) {
   if (list.length === 0) return <p className="text-sm text-slate-500">Nobody here.</p>;
   return (
-    <table className="w-full text-sm">
+    <>
+    {/* Phones: one card per customer, with the WhatsApp button easy to tap. */}
+    <ul className="text-sm md:hidden">
+      {list.map((c) => {
+        const amount = nextRenewalCents(c);
+        return (
+          <li key={c.id} className="border-t border-slate-100 py-3 first:border-0">
+            <div className="flex items-start justify-between gap-2">
+              <Link className="font-medium text-teal-700 hover:underline" href={`/admin/owners/${c.id}`}>{c.businessName}</Link>
+              <StatusBadge status={c.status} />
+            </div>
+            <div className="text-xs text-slate-500">
+              {c.name}{c.phone && <> · <a className="underline" href={`tel:${c.phone}`}>{c.phone}</a></>}
+            </div>
+            <div className="mt-1 text-xs text-slate-600">
+              {c.planName} · due {formatShopDate(c.access.dueAt)} ({relDays(c.access.daysToDue)}){amount ? ` · ${formatKes(amount)}` : ""}
+            </div>
+            <div className="mt-2"><WhatsAppButton c={c} /></div>
+          </li>
+        );
+      })}
+    </ul>
+    <table className="hidden w-full text-sm md:table">
       <thead className="text-left text-slate-500">
         <tr><th className="py-1">Business</th><th>Phone</th><th>Plan</th><th>Status</th><th>Due</th><th className="text-right">Expected</th><th></th></tr>
       </thead>
@@ -121,5 +165,6 @@ export function RenewalTable({ list }: { list: Customer[] }) {
         })}
       </tbody>
     </table>
+    </>
   );
 }

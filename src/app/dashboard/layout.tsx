@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getBackOffice } from "@/lib/current-shop";
 import { NavLinks } from "@/components/NavLinks";
 import { ShopSwitcher } from "@/components/ShopSwitcher";
+import { BottomNav } from "@/components/BottomNav";
 import { logout } from "../(auth)/actions";
 import { accountOf, isAdminEmail } from "@/lib/billing-store";
 import { access } from "@/lib/billing";
@@ -14,19 +15,22 @@ export default async function DashboardLayout({ children }: LayoutProps<"/dashbo
   return (
     <div className="min-h-screen">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2 md:py-3">
           <Link href="/dashboard" className="text-xl font-bold text-teal-700">Billie</Link>
           <span className="hidden text-sm text-slate-500 sm:inline">{owner.businessName}</span>
           {shops.length > 1 && <ShopSwitcher shops={shops} currentId={shop.id} />}
           <div className="ml-auto flex items-center gap-2">
-            {isAdminEmail(owner.email) && <Link href="/admin" className="btn-secondary">Billie admin</Link>}
+            {isAdminEmail(owner.email) && (
+              <span className="hidden md:block"><Link href="/admin" className="btn-secondary">Billie admin</Link></span>
+            )}
             <Link href="/pos" className="btn-primary">Open till</Link>
-            <form action={logout}>
+            {/* On phones, Log out is under More in the bottom bar. */}
+            <form action={logout} className="hidden md:block">
               <button className="btn-secondary" type="submit">Log out</button>
             </form>
           </div>
         </div>
-        <div className="mx-auto max-w-6xl px-4 pb-2">
+        <div className="mx-auto hidden max-w-6xl px-4 pb-2 md:block">
           <NavLinks />
         </div>
       </header>
@@ -36,7 +40,8 @@ export default async function DashboardLayout({ children }: LayoutProps<"/dashbo
           <Link href="/dashboard/billing" className="font-semibold underline">Go to billing</Link>
         </div>
       )}
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-3 py-4 pb-28 sm:px-4 md:py-6 md:pb-6">{children}</main>
+      <BottomNav isAdmin={isAdminEmail(owner.email)} logout={logout} />
     </div>
   );
 }

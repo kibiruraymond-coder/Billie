@@ -46,7 +46,7 @@ export default async function AdminPayments({ searchParams }: PageProps<"/admin/
         <button className="btn-primary" type="submit">Show</button>
       </form>
 
-      <section className="grid gap-4 sm:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <Stat label="Received" value={formatKes(total())} sub={`${paid.length} payments`} tone="teal" />
         <Stat label="Bought Billie" value={formatKes(total("buy"))} sub={`${paid.filter((p) => p.kind === "buy").length} sales`} />
         <Stat label="Monthly plans" value={formatKes(total("months"))} />
@@ -57,7 +57,26 @@ export default async function AdminPayments({ searchParams }: PageProps<"/admin/
         {list.length === 0 ? (
           <p className="text-sm text-slate-500">No payments in this period.</p>
         ) : (
-          <table className="w-full text-sm">
+          <>
+          {/* Phones: one card per payment. */}
+          <ul className="text-sm md:hidden">
+            {list.map((p) => (
+              <li key={p.id} className="border-t border-slate-100 py-3 first:border-0">
+                <div className="flex items-baseline justify-between gap-2">
+                  <Link className="font-medium text-teal-700 hover:underline" href={`/admin/owners/${p.ownerId}`}>{p.businessName ?? "?"}</Link>
+                  <span className="text-base font-semibold">{formatKes(p.amountCents)}</span>
+                </div>
+                <div className="text-xs text-slate-500">
+                  {formatShopTime(p.paidAt ?? p.createdAt)} · {describePayment(p.kind, p.units)}
+                  {p.status !== "paid" && <span className={p.status === "failed" ? " text-red-700" : " text-amber-700"}> · {p.status === "failed" && p.resultDesc ? `failed: ${p.resultDesc}` : p.status}</span>}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {p.method === "mpesa" ? `Prompt to ${p.phone}` : `Recorded by ${p.recordedBy}`}{p.mpesaCode && ` · ${p.mpesaCode}`}{p.note && ` · ${p.note}`}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <table className="hidden w-full text-sm md:table">
             <thead className="text-left text-slate-500">
               <tr><th className="py-1">Date</th><th>Business</th><th>For</th><th>How</th><th>M-Pesa code</th><th>Status</th><th>Note</th><th className="text-right">Amount</th></tr>
             </thead>
@@ -76,6 +95,7 @@ export default async function AdminPayments({ searchParams }: PageProps<"/admin/
               ))}
             </tbody>
           </table>
+          </>
         )}
       </section>
     </div>
