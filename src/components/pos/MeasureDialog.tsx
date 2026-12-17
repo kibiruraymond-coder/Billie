@@ -43,13 +43,13 @@ export function MeasureDialog({
 
   return (
     <div
-      className="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`How much ${name}?`}
       onKeyDown={(e) => { if (e.key === "Escape") onCancel(); }}
     >
-      <form onSubmit={submit} className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+      <form onSubmit={submit} className="max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-t-2xl bg-white p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:max-h-[90vh] sm:rounded-2xl shadow-xl">
         <div className="text-lg font-semibold">{name}</div>
         <div className="text-sm text-slate-500">{formatKes(priceCents)} per {unit}</div>
 
