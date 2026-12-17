@@ -46,6 +46,7 @@ export default async function ProductsPage({ searchParams }: PageProps<"/dashboa
           <form className="ml-auto">
             <input className="input" name="q" defaultValue={q} placeholder="Search name or barcode" />
           </form>
+          <a className="btn-secondary" href="/dashboard/products/export" download>Export to Excel</a>
         </div>
         {rows.length === 0 ? (
           <p className="text-sm text-slate-500">No products yet. Add your first one on the right, or paste a list from a spreadsheet.</p>

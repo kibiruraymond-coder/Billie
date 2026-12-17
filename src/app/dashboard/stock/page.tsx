@@ -5,6 +5,7 @@ import { formatKes } from "@/lib/money";
 import { formatShopTime } from "@/lib/time";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
+import { ProductPicker } from "@/components/ProductPicker";
 import { adjustStock, setLowLevel } from "./actions";
 
 const reasonLabel = { sale: "Sale", receive: "Received", adjust: "Count", void: "Voided sale" } as const;
@@ -16,6 +17,7 @@ export default async function StockPage() {
       .select({
         id: schema.products.id,
         name: schema.products.name,
+        barcode: schema.products.barcode,
         unit: schema.products.unit,
         costCents: schema.products.costCents,
         quantity: schema.stock.quantity,
@@ -76,10 +78,7 @@ export default async function StockPage() {
           <ActionForm action={adjustStock} resetOnSuccess className="space-y-3">
             <div>
               <label className="label" htmlFor="productId">Product</label>
-              <select className="input" id="productId" name="productId" required>
-                <option value="">Choose…</option>
-                {rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-              </select>
+              <ProductPicker products={rows.map((r) => ({ id: r.id, name: r.name, barcode: r.barcode }))} />
             </div>
             <fieldset className="flex gap-4 text-sm">
               <label className="flex items-center gap-1"><input type="radio" name="mode" value="receive" defaultChecked /> Delivery arrived</label>
