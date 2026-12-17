@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getOwner, getSeller } from "@/lib/auth";
-import { formatKes } from "@/lib/money";
+import { formatKes, formatQty } from "@/lib/money";
 import { formatShopTime } from "@/lib/time";
 import { PrintOnLoad } from "@/components/pos/PrintOnLoad";
 import QRCode from "qrcode";
@@ -26,6 +26,19 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
     db.select().from(schema.saleItems).where(eq(schema.saleItems.saleId, id)),
     db.select().from(schema.payments).where(eq(schema.payments.saleId, id)),
   ]);
+
+  // Show "0.5 kg" for loose goods. Units come from the product; deleted products fall back to a plain number.
+  const productIds = [...new Set(items.map((i) => i.productId))];
+  const units = new Map(
+    productIds.length
+      ? (
+          await db
+            .select({ id: schema.products.id, unit: schema.products.unit })
+            .from(schema.products)
+            .where(inArray(schema.products.id, productIds))
+        ).map((p) => [p.id, p.unit])
+      : [],
+  );
 
   const vatCents = items
     .filter((i) => i.taxType === "vat16")
@@ -57,7 +70,7 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
         <div key={i.id} className="mb-1">
           <div>{i.name}</div>
           <div className="flex justify-between pl-2">
-            <span>{i.quantity} × {formatKes(i.unitPriceCents).replace("KES ", "")}</span>
+            <span>{formatQty(i.quantity, units.get(i.productId) ?? "piece")} × {formatKes(i.unitPriceCents).replace("KES ", "")}</span>
             <span>{formatKes(i.lineTotalCents).replace("KES ", "")}</span>
           </div>
         </div>

@@ -1,6 +1,6 @@
 "use client";
 import type { CartLine } from "@/lib/cart";
-import { formatKes, lineTotal } from "@/lib/money";
+import { formatKes, formatQty, lineTotal } from "@/lib/money";
 import type { Done } from "./PayDialog";
 
 type Header = { name: string; location: string | null; phone: string | null; kraPin: string | null; footer: string | null };
@@ -77,7 +77,7 @@ function printOffline(result: Done, cart: CartLine[], seller: string, h: Header)
   if (!w) return;
   const time = new Date().toLocaleString("en-KE", { timeZone: "Africa/Nairobi" });
   const rows = cart
-    .map((l) => `<div>${esc(l.name)}</div><div class="r"><span>${l.quantity} × ${l.unitPriceCents / 100}</span><span>${lineTotal(l.quantity, l.unitPriceCents) / 100}</span></div>`)
+    .map((l) => `<div>${esc(l.name)}</div><div class="r"><span>${esc(formatQty(l.quantity, l.unit))} × ${l.unitPriceCents / 100}</span><span>${lineTotal(l.quantity, l.unitPriceCents) / 100}</span></div>`)
     .join("");
   w.document.write(`<!doctype html><html><head><title>Receipt</title><style>
     @page{size:80mm auto;margin:0}body{font:12px monospace;width:72mm;margin:4mm}

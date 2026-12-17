@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { lockTill, syncOfflineSales, tillPayments } from "@/app/pos/actions";
 import { announcePayment, isSoundOn, markHeard, setSoundOn, subscribeSound } from "@/lib/chime";
 import { addToCart, cartTotal, setQuantity, type CartLine } from "@/lib/cart";
-import { formatKes, lineTotal } from "@/lib/money";
+import { formatKes, formatQty, isMeasured, lineTotal, roundQty, unitShort } from "@/lib/money";
 import { parkFailed, readQueue, removeFromQueue } from "@/lib/offline-queue";
 import { serverVersion, takeCartAfterUpdate } from "@/lib/app-update";
 import { PayDialog, type Done } from "./PayDialog";
@@ -13,6 +13,7 @@ import { RecentSales } from "./RecentSales";
 import { DoneDialog } from "./DoneDialog";
 import { CloseTill } from "./CloseTill";
 import { StockList } from "./StockList";
+import { MeasureDialog } from "./MeasureDialog";
 
 type Product = {
   id: number;
@@ -49,6 +50,8 @@ export function Till({
   billingNotice?: string | null;
 }) {
   const [cart, setCart] = useState<CartLine[]>([]);
+  /** Loose item (kg / litre) waiting for the cashier to say how much. */
+  const [measuring, setMeasuring] = useState<Product | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
@@ -177,10 +180,15 @@ export function Till({
   }, [products, query, category]);
   const total = cartTotal(cart);
 
-  function add(p: Product) {
-    setCart((c) => addToCart(c, { productId: p.id, name: p.name, unitPriceCents: p.priceCents, unit: p.unit }));
+  function add(p: Product, qty?: number) {
     setQuery("");
     setFlash(null);
+    if (qty === undefined && isMeasured(p.unit)) {
+      setMeasuring(p);
+      return;
+    }
+    setMeasuring(null);
+    setCart((c) => addToCart(c, { productId: p.id, name: p.name, unitPriceCents: p.priceCents, unit: p.unit }, qty ?? 1));
     searchRef.current?.focus();
   }
 
@@ -285,7 +293,7 @@ export function Till({
                 <div className="mt-1 flex items-baseline justify-between">
                   <span className="font-semibold text-teal-800">{formatKes(p.priceCents)}</span>
                   {p.stock !== null && (
-                    <span className={`text-xs ${p.stock <= 0 ? "text-red-600" : "text-slate-500"}`}>{p.stock} left</span>
+                    <span className={`text-xs ${p.stock <= 0 ? "text-red-600" : "text-slate-500"}`}>{formatQty(p.stock, p.unit)} left</span>
                   )}
                 </div>
               </button>
@@ -312,18 +320,9 @@ export function Till({
                       <div className="text-xs text-slate-500">{formatKes(l.unitPriceCents)}{l.unit !== "piece" ? ` / ${l.unit}` : ""}</div>
                     </div>
                     <div className="flex items-center">
-                      <QtyBtn label={`Less ${l.name}`} onClick={() => setCart((c) => setQuantity(c, l.productId, l.quantity - 1))}>−</QtyBtn>
-                      <input
-                        className="w-14 rounded border border-slate-200 px-1 py-1 text-center text-sm"
-                        inputMode="decimal"
-                        aria-label={`Quantity of ${l.name}`}
-                        value={l.quantity}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v >= 0) setCart((c) => setQuantity(c, l.productId, v || 0.001));
-                        }}
-                      />
-                      <QtyBtn label={`More ${l.name}`} onClick={() => setCart((c) => setQuantity(c, l.productId, l.quantity + 1))}>+</QtyBtn>
+                      <QtyBtn label={`Less ${l.name}`} onClick={() => setCart((c) => setQuantity(c, l.productId, stepDown(l)))}>−</QtyBtn>
+                      <QtyInput line={l} onChange={(v) => setCart((c) => setQuantity(c, l.productId, v))} />
+                      <QtyBtn label={`More ${l.name}`} onClick={() => setCart((c) => setQuantity(c, l.productId, roundQty(l.quantity + step(l))))}>+</QtyBtn>
                     </div>
                     <div className="w-24 text-right text-sm font-semibold">{formatKes(lineTotal(l.quantity, l.unitPriceCents))}</div>
                     <button
@@ -354,6 +353,15 @@ export function Till({
         </aside>
       </div>
 
+      {measuring && (measuring.unit === "kg" || measuring.unit === "litre") && (
+        <MeasureDialog
+          name={measuring.name}
+          unit={measuring.unit}
+          priceCents={measuring.priceCents}
+          onAdd={(q) => add(measuring, q)}
+          onCancel={() => { setMeasuring(null); searchRef.current?.focus(); }}
+        />
+      )}
       {paying && !done && (
         <PayDialog
           totalCents={total}
@@ -390,5 +398,48 @@ function QtyBtn({ children, onClick, label }: { children: React.ReactNode; onCli
     <button type="button" aria-label={label} onClick={onClick} className="h-8 w-8 rounded bg-slate-100 text-lg hover:bg-slate-200">
       {children}
     </button>
+  );
+}
+
+/** Loose goods (kg / litre) step by half a unit; everything else by one. */
+function step(l: CartLine) {
+  return isMeasured(l.unit) ? 0.5 : 1;
+}
+
+/** One step down, but never removes a loose item by accident (× removes it). */
+function stepDown(l: CartLine) {
+  const next = roundQty(l.quantity - step(l));
+  if (isMeasured(l.unit) && next <= 0) return l.quantity;
+  return next;
+}
+
+/**
+ * Quantity box that lets the cashier type decimals like "0.5" one key at a
+ * time. What they type is kept as text while they type; the cart only changes
+ * when it reads as a number above zero.
+ */
+function QtyInput({ line, onChange }: { line: CartLine; onChange: (qty: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const u = unitShort(line.unit);
+  return (
+    <div className="relative">
+      <input
+        className={`${u ? "w-16 pr-5" : "w-14"} rounded border border-slate-200 px-1 py-1 text-center text-sm`}
+        inputMode="decimal"
+        aria-label={`Quantity of ${line.name}`}
+        value={draft ?? String(line.quantity)}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          const t = e.target.value.replace(",", ".");
+          if (!/^\d*\.?\d*$/.test(t)) return;
+          setDraft(t);
+          const v = Number(t);
+          if (t !== "" && t !== "." && Number.isFinite(v) && v > 0) onChange(roundQty(v) || 0.001);
+        }}
+        onBlur={() => setDraft(null)}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+      />
+      {u && <span className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">{u}</span>}
+    </div>
   );
 }

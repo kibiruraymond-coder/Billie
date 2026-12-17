@@ -23,3 +23,34 @@ export function roundQty(q: number): number {
 export function lineTotal(qty: number, unitPriceCents: number): number {
   return Math.round(roundQty(qty) * unitPriceCents);
 }
+
+export type Unit = "piece" | "kg" | "litre" | "pack";
+
+/** Loose goods (rice, sugar, cooking oil) that are weighed or measured at the till. */
+export function isMeasured(unit: Unit | string): boolean {
+  return unit === "kg" || unit === "litre";
+}
+
+export function unitShort(unit: Unit | string): string {
+  return unit === "kg" ? "kg" : unit === "litre" ? "L" : "";
+}
+
+/** "0.5 kg", "1.25 L", or just "3" for items sold by the piece. */
+export function formatQty(qty: number, unit: Unit | string): string {
+  const u = unitShort(unit);
+  return u ? `${roundQty(qty)} ${u}` : String(roundQty(qty));
+}
+
+/**
+ * The quantity (to 3 decimals) whose line total is closest to the money the
+ * customer wants to spend, e.g. "KES 50 worth" of rice at KES 120/kg = 0.417 kg.
+ */
+export function qtyForAmount(amountCents: number, unitPriceCents: number): number {
+  if (!(amountCents > 0) || !(unitPriceCents > 0)) return 0;
+  const exact = amountCents / unitPriceCents;
+  const lo = Math.max(0.001, Math.floor(exact * 1000) / 1000);
+  const hi = Math.ceil(exact * 1000) / 1000;
+  return Math.abs(lineTotal(lo, unitPriceCents) - amountCents) <= Math.abs(lineTotal(hi, unitPriceCents) - amountCents)
+    ? lo
+    : hi;
+}
