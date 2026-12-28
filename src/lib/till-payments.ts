@@ -1,4 +1,5 @@
 import "server-only";
+import { payerLabel } from "./payer";
 import { createHmac } from "node:crypto";
 import { and, desc, eq, gte, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -45,6 +46,39 @@ export async function recordTillPayment(shopId: number, body: C2bConfirmation | 
   if (!p) return null;
   await db.insert(schema.mpesaTillPayments).values({ shopId, ...p }).onDuplicateKeyUpdate({ set: { transId: p.transId } });
   return p;
+}
+
+/**
+ * Till payments from the last `hours` hours, newest first, including ones already used
+ * for a sale (so a cashier can search everything that came in today).
+ */
+export async function recentTillPayments(shopId: number, hours = 24) {
+  const rows = await db
+    .select({
+      id: schema.mpesaTillPayments.id,
+      transId: schema.mpesaTillPayments.transId,
+      amountCents: schema.mpesaTillPayments.amountCents,
+      payerName: schema.mpesaTillPayments.payerName,
+      phone: schema.mpesaTillPayments.phone,
+      saleId: schema.mpesaTillPayments.saleId,
+      receiptNo: schema.sales.receiptNo,
+      createdAt: schema.mpesaTillPayments.createdAt,
+    })
+    .from(schema.mpesaTillPayments)
+    .leftJoin(schema.sales, eq(schema.sales.id, schema.mpesaTillPayments.saleId))
+    .where(and(eq(schema.mpesaTillPayments.shopId, shopId), gte(schema.mpesaTillPayments.createdAt, new Date(Date.now() - hours * 3600_000))))
+    .orderBy(desc(schema.mpesaTillPayments.id))
+    .limit(500);
+  return rows.map((r) => ({
+    id: r.id,
+    transId: r.transId,
+    amountCents: r.amountCents,
+    payerName: r.payerName,
+    who: payerLabel(r.payerName, r.phone),
+    used: r.saleId !== null,
+    receiptNo: r.receiptNo,
+    createdAt: r.createdAt.toISOString(),
+  }));
 }
 
 /** Recent till payments not yet used for a sale, newest first. */

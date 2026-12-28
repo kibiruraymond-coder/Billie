@@ -3,11 +3,10 @@ import { db, schema } from "@/db";
 import { getBackOffice } from "@/lib/current-shop";
 import { formatKes } from "@/lib/money";
 import { formatShopTime } from "@/lib/time";
-import { ActionForm } from "@/components/ActionForm";
-import { SubmitButton } from "@/components/SubmitButton";
-import { ProductPicker } from "@/components/ProductPicker";
+import Link from "next/link";
+import { ReceiveStockForm } from "@/components/ReceiveStockForm";
 import { FoldOnPhone } from "@/components/FoldOnPhone";
-import { adjustStock, setLowLevel } from "./actions";
+import { setLowLevel } from "./actions";
 
 const reasonLabel = { sale: "Sale", receive: "Received", adjust: "Count", void: "Voided sale" } as const;
 
@@ -46,6 +45,10 @@ export default async function StockPage({ searchParams }: PageProps<"/dashboard/
       <section className="card min-w-0">
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <h1 className="text-xl font-semibold">Stock at {shop.name}</h1>
+          <span className="flex gap-3 text-sm">
+            <Link href="/dashboard/stock/orders" className="font-medium text-teal-700">Purchase orders</Link>
+            <Link href="/dashboard/stock/report" className="font-medium text-teal-700">Products report</Link>
+          </span>
           <span className="text-sm text-slate-500">Value at cost: {formatKes(Math.round(stockValue))}</span>
           <form className="mt-2 w-full" role="search">
             <input className="input" type="search" name="q" defaultValue={search} placeholder="Search name or barcode" />
@@ -82,32 +85,15 @@ export default async function StockPage({ searchParams }: PageProps<"/dashboard/
       {/* On phones these come first, folded into two buttons, instead of under the whole list. */}
       <aside className="order-first grid grid-cols-2 items-start gap-3 lg:order-none lg:block lg:space-y-6">
         <FoldOnPhone title="Receive or count stock" button="+ Receive stock">
-          <ActionForm action={adjustStock} resetOnSuccess className="space-y-3">
-            <div>
-              <label className="label" htmlFor="productId">Product</label>
-              <ProductPicker products={rows.map((r) => ({ id: r.id, name: r.name, barcode: r.barcode }))} />
-            </div>
-            <fieldset className="flex gap-4 text-sm">
-              <label className="flex items-center gap-1"><input type="radio" name="mode" value="receive" defaultChecked /> Delivery arrived</label>
-              <label className="flex items-center gap-1"><input type="radio" name="mode" value="count" /> I counted it</label>
-            </fieldset>
-            <div>
-              <label className="label" htmlFor="quantity">Quantity</label>
-              <input className="input" id="quantity" name="quantity" inputMode="decimal" required />
-            </div>
-            <div>
-              <label className="label" htmlFor="note">Note (optional)</label>
-              <input className="input" id="note" name="note" placeholder="e.g. Supplier invoice 1234" />
-            </div>
-            <SubmitButton>Save</SubmitButton>
-          </ActionForm>
+          <ReceiveStockForm products={rows.map((r) => ({ id: r.id, name: r.name, barcode: r.barcode, costCents: r.costCents, unit: r.unit }))} />
+          <Link href="/dashboard/stock/orders/new" className="mt-3 block text-sm font-medium text-teal-700">Many products in one delivery? Make a purchase order →</Link>
         </FoldOnPhone>
         <FoldOnPhone title="Recent stock changes" button="Recent changes">
           <ul className="space-y-2 text-sm">
             {moves.map(({ m, name }) => (
               <li key={m.id} className="flex justify-between gap-2">
                 <span>
-                  {name} <span className="text-xs text-slate-500">{reasonLabel[m.reason]} · {m.byName} · {formatShopTime(m.createdAt)}</span>
+                  {name} <span className="text-xs text-slate-500">{reasonLabel[m.reason]}{m.reason === "receive" && m.unitCostCents !== null ? ` at ${formatKes(m.unitCostCents)}` : ""} · {m.byName} · {formatShopTime(m.createdAt)}</span>
                 </span>
                 <span className={m.change < 0 ? "text-red-700" : "text-teal-700"}>{m.change > 0 ? "+" : ""}{m.change}</span>
               </li>

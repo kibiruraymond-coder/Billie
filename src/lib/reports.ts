@@ -1,22 +1,23 @@
 import "server-only";
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 
-export async function salesSummary(shopId: number, from: Date) {
+export async function salesSummary(shopId: number, from: Date, to?: Date) {
+  const before = to ? lt(schema.sales.createdAt, to) : undefined;
   const [row] = await db
     .select({
       count: sql<number>`count(*)`,
       totalCents: sql<number>`coalesce(sum(${schema.sales.totalCents}), 0)`,
     })
     .from(schema.sales)
-    .where(and(eq(schema.sales.shopId, shopId), eq(schema.sales.status, "completed"), gte(schema.sales.createdAt, from)));
+    .where(and(eq(schema.sales.shopId, shopId), eq(schema.sales.status, "completed"), gte(schema.sales.createdAt, from), before));
   const [cost] = await db
     .select({
       costCents: sql<number>`coalesce(sum(round(${schema.saleItems.unitCostCents} * ${schema.saleItems.quantity})), 0)`,
     })
     .from(schema.saleItems)
     .innerJoin(schema.sales, eq(schema.sales.id, schema.saleItems.saleId))
-    .where(and(eq(schema.sales.shopId, shopId), eq(schema.sales.status, "completed"), gte(schema.sales.createdAt, from)));
+    .where(and(eq(schema.sales.shopId, shopId), eq(schema.sales.status, "completed"), gte(schema.sales.createdAt, from), before));
   const totalCents = Number(row.totalCents);
   return {
     count: Number(row.count),

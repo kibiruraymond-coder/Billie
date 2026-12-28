@@ -8,12 +8,31 @@ type Option = { id: number; name: string; barcode: string | null };
  * or barcode; scanning a barcode (which ends with Enter) picks that product.
  * The chosen id goes in a hidden input called `name`.
  */
-export function ProductPicker({ products, name = "productId", id = "productId" }: { products: Option[]; name?: string; id?: string }) {
-  const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<Option | null>(null);
+export function ProductPicker({
+  products,
+  name = "productId",
+  id = "productId",
+  onChange,
+  initial = null,
+  required = true,
+}: {
+  products: Option[];
+  name?: string;
+  id?: string;
+  /** Called with the chosen product's id, or null when the choice is cleared. */
+  onChange?: (id: number | null) => void;
+  initial?: Option | null;
+  required?: boolean;
+}) {
+  const [query, setQuery] = useState(initial?.name ?? "");
+  const [chosen, setChosen] = useState<Option | null>(initial);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const box = useRef<HTMLInputElement>(null);
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  });
   const listRef = useRef<HTMLUListElement>(null);
 
   const matches = useMemo(() => {
@@ -33,6 +52,7 @@ export function ProductPicker({ products, name = "productId", id = "productId" }
       setQuery("");
       setChosen(null);
       setOpen(false);
+      onChangeRef.current?.(null);
     };
     form.addEventListener("reset", onReset);
     return () => form.removeEventListener("reset", onReset);
@@ -45,6 +65,7 @@ export function ProductPicker({ products, name = "productId", id = "productId" }
   function pick(p: Option) {
     setChosen(p);
     setQuery(p.name);
+    onChange?.(p.id);
     setOpen(false);
     box.current?.setCustomValidity("");
   }
@@ -64,9 +85,10 @@ export function ProductPicker({ products, name = "productId", id = "productId" }
         autoComplete="off"
         placeholder="Type a name or scan a barcode"
         value={query}
-        required
+        required={required}
         onChange={(e) => {
           setQuery(e.target.value);
+          if (chosen) onChange?.(null);
           setChosen(null);
           setOpen(true);
           setActive(0);

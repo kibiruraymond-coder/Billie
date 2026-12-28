@@ -1,3 +1,4 @@
+import { shortPhone } from "@/lib/payer";
 import { notFound } from "next/navigation";
 import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -79,7 +80,7 @@ export default async function ReceiptPage({ params, searchParams }: PageProps<"/
       <div className="flex justify-between text-sm font-bold"><span>TOTAL</span><span>{formatKes(sale.totalCents)}</span></div>
       {pays.map((p) => (
         <div key={p.id} className="flex justify-between">
-          <span>{p.method === "cash" ? "Cash" : "M-Pesa"}{p.reference ? ` ${p.reference}` : ""}{p.payerName ? ` (${p.payerName.split(" ")[0]})` : ""}</span>
+          <span>{p.method === "cash" ? "Cash" : "M-Pesa"}{p.reference ? ` ${p.reference}` : ""}{p.payerName ? ` (${p.payerName.split(" ")[0]})` : p.method === "mpesa" && shortPhone(p.phone) ? ` (${shortPhone(p.phone)})` : ""}</span>
           {/* Cash shows what was handed over (change is on the next line). */}
           <span>{formatKes(p.method === "cash" ? p.amountCents + sale.changeCents : p.amountCents).replace("KES ", "")}</span>
         </div>

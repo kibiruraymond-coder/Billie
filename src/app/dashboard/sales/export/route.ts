@@ -1,9 +1,8 @@
-import { and, eq, gte, inArray } from "drizzle-orm";
+import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getBackOffice } from "@/lib/current-shop";
-import { startOfShopDay } from "@/lib/time";
+import { readRange } from "@/lib/date-range";
 
-const ranges = { today: 0, week: 6, month: 29, quarter: 89 } as const;
 
 function cell(v: unknown) {
   const s = v === null || v === undefined ? "" : String(v);
@@ -13,14 +12,13 @@ function cell(v: unknown) {
 // One row per item sold, ready to open in Excel.
 export async function GET(req: Request) {
   const { shop } = await getBackOffice();
-  const r = new URL(req.url).searchParams.get("range") as keyof typeof ranges;
-  const range = r in ranges ? r : "today";
-  const from = startOfShopDay(new Date(), ranges[range]);
+  const range = readRange(Object.fromEntries(new URL(req.url).searchParams));
+  const { from, to } = range;
 
   const sales = await db
     .select()
     .from(schema.sales)
-    .where(and(eq(schema.sales.shopId, shop.id), gte(schema.sales.createdAt, from)))
+    .where(and(eq(schema.sales.shopId, shop.id), gte(schema.sales.createdAt, from), lt(schema.sales.createdAt, to)))
     .orderBy(schema.sales.id);
   const ids = sales.map((s) => s.id);
   const [items, pays] = ids.length
@@ -65,7 +63,7 @@ export async function GET(req: Request) {
       );
     }
   }
-  const name = `billie-sales-${shop.name.replace(/[^A-Za-z0-9]+/g, "-").toLowerCase()}-${range}.csv`;
+  const name = `billie-sales-${shop.name.replace(/[^A-Za-z0-9]+/g, "-").toLowerCase()}-${range.fromStr}-to-${range.toStr}.csv`;
   return new Response("﻿" + rows.join("\r\n"), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

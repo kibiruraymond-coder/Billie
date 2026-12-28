@@ -57,6 +57,13 @@
       "when": 1797490203054,
       "tag": "0007_admin_pause_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1798461378262,
+      "tag": "0008_purchasing",
+      "breakpoints": true
     }
   ]
 }

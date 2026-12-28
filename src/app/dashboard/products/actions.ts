@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { assertWritable, requireWritableOwner } from "@/lib/auth";
+import { logProductChanges } from "@/lib/purchasing";
 import { getBackOffice } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { toCents } from "@/lib/money";
@@ -101,6 +102,10 @@ export async function updateProduct(_: FormState, fd: FormData): Promise<FormSta
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const d = parsed.data;
   if (await barcodeTaken(owner.id, d.barcode, id)) return { error: "Another product already has this barcode" };
+  const [before] = await db.select().from(schema.products).where(and(eq(schema.products.id, id), eq(schema.products.ownerId, owner.id)));
+  if (!before) return { error: "Product not found" };
+  const active = fd.get("active") === "on";
+  await logProductChanges(owner.id, id, before, { name: d.name, priceCents: d.priceCents, costCents: d.costCents, barcode: d.barcode ?? null, active }, owner.name);
   await db
     .update(schema.products)
     .set({
@@ -112,7 +117,7 @@ export async function updateProduct(_: FormState, fd: FormData): Promise<FormSta
       costCents: d.costCents,
       taxType: d.taxType,
       kraItemClass: d.kraItemClass ?? null,
-      active: fd.get("active") === "on",
+      active,
     })
     .where(and(eq(schema.products.id, id), eq(schema.products.ownerId, owner.id)));
   revalidatePath("/dashboard/products");

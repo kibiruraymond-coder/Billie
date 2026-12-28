@@ -119,7 +119,7 @@ export function Till({
         }
         for (const r of [...rows].reverse()) {
           if (announcePayment(`c2b:${r.id}`)) {
-            setArrived(`${formatKes(r.amountCents)} received${r.payerName ? ` from ${r.payerName}` : ""}`);
+            setArrived(`${formatKes(r.amountCents)} received${r.who ? ` from ${r.who}` : ""}`);
             clearTimeout(hide);
             hide = setTimeout(() => setArrived(null), 8000);
           }

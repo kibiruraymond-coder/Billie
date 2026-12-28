@@ -11,6 +11,7 @@ const tabs = [
 ];
 
 const more = [
+  { href: "/dashboard/stock/report", label: "Products report", icon: "📊" },
   { href: "/dashboard/shifts", label: "Shift reports", icon: "🕒" },
   { href: "/dashboard/staff", label: "Staff", icon: "👥" },
   { href: "/dashboard/shops", label: "Shops and settings", icon: "🏪" },

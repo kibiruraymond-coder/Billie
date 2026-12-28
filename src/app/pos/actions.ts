@@ -12,7 +12,7 @@ import { createSale, SaleError, voidSale } from "@/lib/sales";
 import { checkMpesaPayment, startMpesaPayment, type MpesaStatus } from "@/lib/mpesa-payments";
 import { normaliseKenyanPhone } from "@/lib/phone";
 import { closeShift, openShift } from "@/lib/shifts";
-import { saleFromTillPayment, unclaimedTillPayments } from "@/lib/till-payments";
+import { recentTillPayments, saleFromTillPayment } from "@/lib/till-payments";
 import { lockedMessage } from "@/lib/billing-store";
 
 export async function setupTill(fd: FormData) {
@@ -204,11 +204,11 @@ async function cashierMayVoid(seller: NonNullable<Awaited<ReturnType<typeof getS
   return Boolean(sale);
 }
 
-/** Payments that came straight to the till and haven't been used for a sale yet. */
+/** Payments that came straight to the till in the last 24 hours, used or not. */
 export async function tillPayments() {
   const seller = await getSeller();
   if (!seller) return [];
-  return unclaimedTillPayments(seller.shopId);
+  return recentTillPayments(seller.shopId, 24);
 }
 
 /** The customer paid to the till themselves; the cashier picks their payment from the list. */
