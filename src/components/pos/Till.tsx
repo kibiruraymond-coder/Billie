@@ -7,7 +7,7 @@ import { announcePayment, isSoundOn, markHeard, setSoundOn, subscribeSound } fro
 import { addToCart, cartTotal, setQuantity, type CartLine } from "@/lib/cart";
 import { formatKes, formatQty, isMeasured, lineTotal, roundQty, unitShort } from "@/lib/money";
 import { parkFailed, readQueue, removeFromQueue } from "@/lib/offline-queue";
-import { serverVersion, takeCartAfterUpdate } from "@/lib/app-update";
+import { markUpdated, serverVersion, takeCartAfterUpdate } from "@/lib/app-update";
 import { PayDialog, type Done } from "./PayDialog";
 import { RecentSales } from "./RecentSales";
 import { DoneDialog } from "./DoneDialog";
@@ -98,7 +98,10 @@ export function Till({
     return () => clearInterval(t);
   }, []);
   useEffect(() => {
-    if (updateWaiting && cart.length === 0 && !paying && !done && !closing) window.location.reload();
+    if (updateWaiting && cart.length === 0 && !paying && !done && !closing) {
+      markUpdated();
+      window.location.reload();
+    }
   }, [updateWaiting, cart.length, paying, done, closing]);
 
   // Payments made straight to the till: chime as soon as one arrives, whatever screen is open.

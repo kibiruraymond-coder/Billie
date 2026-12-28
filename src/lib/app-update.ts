@@ -15,6 +15,7 @@ export function appWasUpdated(e: unknown) {
 
 /** Reload to get the new version; the cart comes back after the reload. */
 export function reloadKeepingCart(cart: CartLine[]) {
+  markUpdated();
   try {
     if (cart.length) sessionStorage.setItem(KEY, JSON.stringify(cart));
   } catch {
@@ -45,5 +46,27 @@ export async function serverVersion(): Promise<string | null> {
     return typeof j.version === "string" ? j.version : null;
   } catch {
     return null;
+  }
+}
+
+const UPDATED = "billie_just_updated";
+
+/** Call just before reloading for an update, so the new page can say "up to date". */
+export function markUpdated() {
+  try {
+    sessionStorage.setItem(UPDATED, "1");
+  } catch {
+    // storage blocked: no message, still reloads
+  }
+}
+
+/** True once after a reload for an update. */
+export function takeUpdatedFlag() {
+  try {
+    const v = sessionStorage.getItem(UPDATED);
+    sessionStorage.removeItem(UPDATED);
+    return v === "1";
+  } catch {
+    return false;
   }
 }
