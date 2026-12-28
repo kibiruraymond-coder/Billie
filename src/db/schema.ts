@@ -221,11 +221,62 @@ export const stockMovements = mysqlTable(
     change: decimal("change", { precision: 12, scale: 3, mode: "number" }).notNull(),
     reason: mysqlEnum("reason", ["sale", "receive", "adjust", "void"]).notNull(),
     saleId: int("sale_id"),
+    // Buying price per unit for a delivery ("receive").
+    unitCostCents: int("unit_cost_cents"),
+    purchaseOrderId: int("purchase_order_id"),
     note: varchar("note", { length: 255 }),
     byName: varchar("by_name", { length: 120 }).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("movements_shop_product_idx").on(t.shopId, t.productId)],
+);
+
+/** Every edit to a product's name, prices or barcode, for the products report. */
+export const productChanges = mysqlTable(
+  "product_changes",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    ownerId: int("owner_id").notNull(),
+    productId: int("product_id").notNull(),
+    field: mysqlEnum("field", ["name", "price", "cost", "barcode", "active"]).notNull(),
+    oldValue: varchar("old_value", { length: 190 }),
+    newValue: varchar("new_value", { length: 190 }),
+    byName: varchar("by_name", { length: 120 }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("product_changes_product_idx").on(t.productId, t.createdAt)],
+);
+
+/** A list of products, quantities and buying prices from one supplier, received all at once. */
+export const purchaseOrders = mysqlTable(
+  "purchase_orders",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    shopId: int("shop_id").notNull(),
+    supplier: varchar("supplier", { length: 160 }),
+    reference: varchar("reference", { length: 80 }),
+    note: varchar("note", { length: 255 }),
+    status: mysqlEnum("status", ["draft", "received"]).notNull().default("draft"),
+    totalCents: int("total_cents").notNull().default(0),
+    createdBy: varchar("created_by", { length: 120 }).notNull(),
+    receivedBy: varchar("received_by", { length: 120 }),
+    receivedAt: timestamp("received_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("purchase_orders_shop_idx").on(t.shopId, t.createdAt)],
+);
+
+export const purchaseOrderLines = mysqlTable(
+  "purchase_order_lines",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    orderId: int("order_id").notNull(),
+    productId: int("product_id").notNull(),
+    quantity: decimal("quantity", { precision: 12, scale: 3, mode: "number" }).notNull(),
+    unitCostCents: int("unit_cost_cents").notNull(),
+    lineTotalCents: int("line_total_cents").notNull(),
+  },
+  (t) => [index("purchase_order_lines_order_idx").on(t.orderId)],
 );
 
 export const sales = mysqlTable(

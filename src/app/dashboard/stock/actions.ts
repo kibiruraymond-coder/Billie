@@ -6,6 +6,8 @@ import { assertWritable } from "@/lib/auth";
 import { getBackOffice } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { changeStock } from "@/lib/sales";
+import { receiveStock } from "@/lib/purchasing";
+import { formatKes, toCents } from "@/lib/money";
 
 async function ownedProduct(ownerId: number, productId: number) {
   const [p] = await db
@@ -26,9 +28,20 @@ export async function adjustStock(_: FormState, fd: FormData): Promise<FormState
 
   if (mode === "receive") {
     if (!(qty > 0)) return { error: "Enter how many arrived" };
-    await changeStock({ shopId: shop.id, productId: product.id, change: qty, reason: "receive", note: str(fd, "note") || undefined, byName: owner.name });
+    const priceText = str(fd, "buyingPrice");
+    const unitCostCents = priceText ? toCents(priceText) : null;
+    if (unitCostCents !== null && !(unitCostCents >= 0)) return { error: "Enter the buying price in shillings" };
+    await receiveStock({
+      shopId: shop.id,
+      ownerId: owner.id,
+      lines: [{ productId: product.id, quantity: qty, unitCostCents }],
+      note: str(fd, "note") || null,
+      byName: owner.name,
+    });
     revalidatePath("/dashboard/stock");
-    return { ok: `Received ${qty} × ${product.name}` };
+    revalidatePath("/dashboard/products");
+    const total = unitCostCents !== null ? ` for ${formatKes(Math.round(qty * unitCostCents))}` : "";
+    return { ok: `Received ${qty} × ${product.name}${total}` };
   }
   // "count": set stock to what was physically counted
   if (qty < 0) return { error: "A count can't be negative" };

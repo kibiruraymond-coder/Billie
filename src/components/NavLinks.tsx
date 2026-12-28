@@ -8,6 +8,7 @@ const links = [
   { href: "/dashboard/shifts", label: "Shift reports" },
   { href: "/dashboard/products", label: "Products" },
   { href: "/dashboard/stock", label: "Stock" },
+  { href: "/dashboard/stock/report", label: "Products report" },
   { href: "/dashboard/staff", label: "Staff" },
   { href: "/dashboard/shops", label: "Shops" },
   { href: "/dashboard/billing", label: "Billing" },
@@ -18,7 +19,9 @@ export function NavLinks() {
   return (
     <nav className="flex gap-1 overflow-x-auto">
       {links.map((l) => {
-        const active = l.href === "/dashboard" ? pathname === l.href : pathname.startsWith(l.href);
+        // The longest matching link wins, so "Products report" doesn't also light up "Stock".
+        const best = links.filter((x) => (x.href === "/dashboard" ? pathname === x.href : pathname.startsWith(x.href))).sort((a, b) => b.href.length - a.href.length)[0];
+        const active = best?.href === l.href;
         return (
           <Link
             key={l.href}

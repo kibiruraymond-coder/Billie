@@ -5,6 +5,7 @@ import type { CartLine } from "@/lib/cart";
 import { formatKes, toCents } from "@/lib/money";
 import { addToQueue, isNetworkError, newClientId } from "@/lib/offline-queue";
 import { announcePayment } from "@/lib/chime";
+import { shortPhone } from "@/lib/payer";
 import { appWasUpdated, reloadKeepingCart } from "@/lib/app-update";
 
 export type Done = {
@@ -261,6 +262,7 @@ function PromptPay({
   onPaid: (d: Done) => void;
 }) {
   const [phone, setPhone] = useState("");
+  const [sentPhone, setSentPhone] = useState("");
   const [requestId, setRequestId] = useState<number | null>(null);
   const [pending, start] = useTransition();
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -276,7 +278,7 @@ function PromptPay({
         if (s.status === "paid") {
           clearInterval(timer.current!);
           announcePayment(`stk:${requestId}`);
-          onPaid({ saleId: s.saleId, receiptNo: s.receiptNo, totalCents: s.totalCents, changeCents: 0, method: "mpesa", mpesaCode: s.mpesaCode, cashCents: s.cashCents });
+          onPaid({ saleId: s.saleId, receiptNo: s.receiptNo, totalCents: s.totalCents, changeCents: 0, method: "mpesa", mpesaCode: s.mpesaCode, payerName: shortPhone(sentPhone), cashCents: s.cashCents });
         } else if (s.status === "failed") {
           clearInterval(timer.current!);
           setRequestId(null);
@@ -289,14 +291,17 @@ function PromptPay({
       }
     }, 3000);
     return () => clearInterval(timer.current!);
-  }, [requestId, onPaid, setError]);
+  }, [requestId, sentPhone, onPaid, setError]);
 
   const send = () => {
     setError(null);
     start(async () => {
       try {
         const r = await startMpesa({ lines, phone, cashCents });
-        if (r.ok) setRequestId(r.requestId);
+        if (r.ok) {
+          setSentPhone(phone);
+          setRequestId(r.requestId);
+        }
         else setError(r.error);
       } catch (e) {
         if (appWasUpdated(e)) return onAppUpdated();
@@ -363,24 +368,31 @@ function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number
     return () => { alive = false; clearInterval(t); };
   }, [openedAt]);
 
-  // Payments for the right amount that arrived after this screen opened (with 2 minutes' grace) come first.
+  // Unused payments for the right amount that arrived after this screen opened (with 2 minutes' grace) come first.
   const fresh = (r: TillPayment) => new Date(r.createdAt).getTime() > openedAt - 120_000;
-  const matches = (rows ?? []).filter((r) => r.amountCents === due && fresh(r));
-  const others = (rows ?? []).filter((r) => !matches.includes(r));
+  const unused = (rows ?? []).filter((r) => !r.used);
+  const matches = unused.filter((r) => r.amountCents === due && fresh(r));
+  const lastHour = unused.filter((r) => !matches.includes(r) && new Date(r.createdAt).getTime() > openedAt - 3600_000);
+  const [search, setSearch] = useState<string | null>(null);
+  const found = search === null ? [] : searchPayments(rows ?? [], search);
 
   const Row = ({ r, best }: { r: TillPayment; best?: boolean }) => {
     const enough = r.amountCents >= due;
     return (
-      <li className={`flex items-center gap-3 rounded-lg border p-3 ${best ? "border-teal-600 bg-teal-50" : "border-slate-200"}`}>
+      <li className={`flex items-center gap-3 rounded-lg border p-3 ${best ? "border-teal-600 bg-teal-50" : "border-slate-200"} ${r.used ? "opacity-60" : ""}`}>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold">{r.payerName || "Name not given"}</div>
+          <div className="truncate font-semibold">{r.who || "Name not given"}</div>
           <div className="text-xs text-slate-500">{r.transId} · {formatTime(r.createdAt)}</div>
         </div>
         <div className="text-right font-semibold">{formatKes(r.amountCents)}</div>
-        <button type="button" className={best ? "btn-primary" : "btn-secondary"} disabled={!enough || pending} onClick={() => start(() => pay(r.id))}
-          title={enough ? "Use this payment" : "Less than the total"}>
-          {pending ? "…" : "Use"}
-        </button>
+        {r.used ? (
+          <span className="w-20 text-right text-xs text-slate-500">Used{r.receiptNo ? ` on #${r.receiptNo}` : ""}</span>
+        ) : (
+          <button type="button" className={best ? "btn-primary" : "btn-secondary"} disabled={!enough || pending} onClick={() => start(() => pay(r.id))}
+            title={enough ? "Use this payment" : "Less than the total"}>
+            {pending ? "…" : "Use"}
+          </button>
+        )}
       </li>
     );
   };
@@ -388,7 +400,7 @@ function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number
   return (
     <div className="mt-4">
       <p className="text-sm text-slate-600">
-        Ask the customer to pay <b>{formatKes(due)}</b>{tillNumber ? <> to till <b>{tillNumber}</b></> : " to your till"}. Their name appears here as soon as the money arrives.
+        Ask the customer to pay <b>{formatKes(due)}</b>{tillNumber ? <> to till <b>{tillNumber}</b></> : " to your till"}. Their name (or number) appears here as soon as the money arrives. No need to press anything.
       </p>
       {rows === null ? (
         <p className="mt-4 text-sm text-slate-500">Loading…</p>
@@ -401,11 +413,35 @@ function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number
             </div>
           )}
           {matches.length > 0 && <ul className="mt-4 space-y-2">{matches.map((r) => <Row key={r.id} r={r} best />)}</ul>}
-          {others.length > 0 && (
-            <details className="mt-3 text-sm">
-              <summary className="cursor-pointer text-slate-600">Other payments in the last hour ({others.length})</summary>
-              <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">{others.map((r) => <Row key={r.id} r={r} />)}</ul>
-            </details>
+          {search === null ? (
+            <>
+              {lastHour.length > 0 && (
+                <details className="mt-3 text-sm">
+                  <summary className="cursor-pointer text-slate-600">Other unused payments in the last hour ({lastHour.length})</summary>
+                  <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">{lastHour.map((r) => <Row key={r.id} r={r} />)}</ul>
+                </details>
+              )}
+              <button type="button" className="mt-3 text-sm text-teal-700 underline" onClick={() => setSearch(String(due / 100))}>
+                Can&apos;t see it? Search all of today&apos;s payments of {formatKes(due)}
+              </button>
+            </>
+          ) : (
+            <div className="mt-3">
+              <input
+                className="input"
+                type="search"
+                autoFocus
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Amount, name, number or M-Pesa code"
+                aria-label="Search the last 24 hours of till payments"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                All payments to the till in the last 24 hours ({(rows ?? []).length}). {found.length} match.
+              </p>
+              <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">{found.map((r) => <Row key={r.id} r={r} />)}</ul>
+              <button type="button" className="mt-2 text-sm text-slate-600 underline" onClick={() => setSearch(null)}>Close search</button>
+            </div>
           )}
         </>
       )}
@@ -413,6 +449,19 @@ function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number
         <button type="button" className="btn-secondary w-full" onClick={onCancel} disabled={pending}>Back</button>
       </div>
     </div>
+  );
+}
+
+/** Matches an amount ("16", "1,500"), part of a name, phone digits or an M-Pesa code. */
+function searchPayments(rows: TillPayment[], q: string) {
+  const t = q.trim().toLowerCase();
+  if (!t) return rows;
+  const amount = Number(t.replace(/,/g, ""));
+  return rows.filter(
+    (r) =>
+      (Number.isFinite(amount) && amount > 0 && r.amountCents === Math.round(amount * 100)) ||
+      (r.who ?? "").toLowerCase().includes(t) ||
+      r.transId.toLowerCase().includes(t),
   );
 }
 

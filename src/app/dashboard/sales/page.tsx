@@ -1,26 +1,25 @@
 import Link from "next/link";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getBackOffice } from "@/lib/current-shop";
 import { formatKes } from "@/lib/money";
-import { formatShopTime, startOfShopDay } from "@/lib/time";
+import { formatShopTime } from "@/lib/time";
+import { rangeQuery, readRange } from "@/lib/date-range";
+import { DateRangePicker } from "@/components/DateRangePicker";
 import { salesSummary } from "@/lib/reports";
-
-const ranges = { today: 0, week: 6, month: 29 } as const;
 
 export default async function SalesPage({ searchParams }: PageProps<"/dashboard/sales">) {
   const { shop } = await getBackOffice();
-  const r = String((await searchParams).range ?? "today") as keyof typeof ranges;
-  const range = r in ranges ? r : "today";
-  const from = startOfShopDay(new Date(), ranges[range]);
+  const range = readRange(await searchParams);
+  const { from, to } = range;
   const [rows, summary] = await Promise.all([
     db
       .select()
       .from(schema.sales)
-      .where(and(eq(schema.sales.shopId, shop.id), gte(schema.sales.createdAt, from)))
+      .where(and(eq(schema.sales.shopId, shop.id), gte(schema.sales.createdAt, from), lt(schema.sales.createdAt, to)))
       .orderBy(desc(schema.sales.id))
-      .limit(300),
-    salesSummary(shop.id, from),
+      .limit(500),
+    salesSummary(shop.id, from, to),
   ]);
   const pays = rows.length
     ? await db.select({ saleId: schema.payments.saleId, method: schema.payments.method }).from(schema.payments).where(inArray(schema.payments.saleId, rows.map((r) => r.id)))
@@ -36,23 +35,15 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
     <section className="card min-w-0">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">Sales at {shop.name}</h1>
-        <div className="grid w-full grid-cols-3 gap-1 text-center md:ml-auto md:flex md:w-auto">
-          {(["today", "week", "month"] as const).map((k) => (
-            <Link
-              key={k}
-              href={`/dashboard/sales?range=${k}`}
-              className={`rounded-lg px-3 py-1.5 text-sm ${range === k ? "bg-teal-700 text-white" : "bg-slate-100"}`}
-            >
-              {k === "today" ? "Today" : k === "week" ? "Last 7 days" : "Last 30 days"}
-            </Link>
-          ))}
+        <div className="md:ml-auto">
+          <DateRangePicker path="/dashboard/sales" range={range} />
         </div>
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <p className="text-sm text-slate-600">
-          {summary.count} receipts · {formatKes(summary.totalCents)} sales · {formatKes(summary.profitCents)} profit
+          <b>{range.label}:</b> {summary.count} receipts · {formatKes(summary.totalCents)} sales · {formatKes(summary.profitCents)} profit
         </p>
-        <a className="btn-secondary ml-auto" href={`/dashboard/sales/export?range=${range}`}>Download for Excel</a>
+        <a className="btn-secondary ml-auto" href={`/dashboard/sales/export?${rangeQuery(range)}`}>Download for Excel</a>
       </div>
       {/* Phones: one card per receipt. */}
       <ul className="text-sm md:hidden">
