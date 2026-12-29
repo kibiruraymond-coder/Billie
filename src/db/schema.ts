@@ -108,6 +108,8 @@ export const shops = mysqlTable(
     // Set once Safaricom has our C2B address, so payments made straight to the till reach Billie.
     c2bRegisteredAt: timestamp("c2b_registered_at"),
     c2bRegisteredUrl: varchar("c2b_registered_url", { length: 255 }),
+    // Mode, store number and till it was connected for (lib/till-connection.ts). Null for older connections.
+    c2bRegisteredFor: varchar("c2b_registered_for", { length: 64 }),
     // KRA eTIMS (OSCU) settings
     etimsEnabled: boolean("etims_enabled").notNull().default(false),
     etimsEnv: mysqlEnum("etims_env", ["sandbox", "production"]).notNull().default("sandbox"),

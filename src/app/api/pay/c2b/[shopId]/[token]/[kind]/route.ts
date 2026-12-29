@@ -7,12 +7,13 @@ export async function POST(req: Request, ctx: RouteContext<"/api/pay/c2b/[shopId
   const { shopId, token, kind } = await ctx.params;
   const id = Number(shopId);
   if (!Number.isInteger(id) || token !== c2bToken(id) || (kind !== "confirm" && kind !== "validate")) {
+    console.warn(`Till payment notice refused: wrong address for shop ${id}`);
     return new Response("Not found", { status: 404 });
   }
   if (kind === "confirm") {
     const body = (await req.json().catch(() => null)) as C2bConfirmation | null;
     try {
-      await recordTillPayment(id, body);
+      if (!(await recordTillPayment(id, body))) console.warn(`Till payment notice for shop ${id} could not be read`);
     } catch (e) {
       console.error("Till payment notice failed", e);
     }

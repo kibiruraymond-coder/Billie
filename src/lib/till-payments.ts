@@ -6,6 +6,7 @@ import { db, schema } from "@/db";
 import type { Seller } from "./auth";
 import { MpesaError, parseC2b, registerC2bUrls, type C2bConfirmation } from "./mpesa";
 import { shopMpesaConfig } from "./mpesa-payments";
+import { connectionKey, sameShortcode } from "./till-connection";
 import { mpesaDueCents, priceCart, saveSaleTx, SaleError } from "./sales";
 
 // Payments customers make straight to the till or paybill (Safaricom C2B).
@@ -31,13 +32,32 @@ export async function registerTillPayments(shop: typeof schema.shops.$inferSelec
   try {
     await registerC2bUrls(cfg, urls.confirmation, urls.validation);
   } catch (e) {
-    if (e instanceof MpesaError) throw new SaleError(e.message);
-    throw e;
+    if (!(e instanceof MpesaError)) throw e;
+    if (!/already registered/i.test(e.message)) throw new SaleError(e.message);
+    // Safaricom keeps one address per store number. It is only fine if that address is the one we gave it.
+    const ours = shop.c2bRegisteredUrl === urls.confirmation.slice(0, 255) && sameShortcode(shop.c2bRegisteredFor, connectionKey(shop));
+    if (!ours) {
+      throw new SaleError(
+        `${e.message}. Another address is saved for ${shop.mpesaShortcode}, so payments may be going there and not to Billie. ` +
+          "On the Safaricom developer portal, open Self Service, then URL Management, delete the old address, and press Connect again here.",
+      );
+    }
   }
   await db
     .update(schema.shops)
-    .set({ c2bRegisteredAt: new Date(), c2bRegisteredUrl: urls.confirmation.slice(0, 255) })
+    .set({ c2bRegisteredAt: new Date(), c2bRegisteredUrl: urls.confirmation.slice(0, 255), c2bRegisteredFor: connectionKey(shop) })
     .where(eq(schema.shops.id, shop.id));
+}
+
+/** When a payment to the till last reached Billie, if ever. */
+export async function lastTillPaymentAt(shopId: number) {
+  const [row] = await db
+    .select({ at: schema.mpesaTillPayments.createdAt })
+    .from(schema.mpesaTillPayments)
+    .where(eq(schema.mpesaTillPayments.shopId, shopId))
+    .orderBy(desc(schema.mpesaTillPayments.createdAt))
+    .limit(1);
+  return row?.at ?? null;
 }
 
 /** Saves a payment Safaricom told us about. Safe to receive twice. */

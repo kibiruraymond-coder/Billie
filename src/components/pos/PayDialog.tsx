@@ -42,7 +42,7 @@ export function PayDialog({
   cart: CartLine[];
   mpesaEnabled: boolean;
   /** Set when Safaricom sends Billie payments made straight to the till. */
-  tillPay: { number: string | null } | null;
+  tillPay: { number: string | null; problem: string | null } | null;
   /** The shop's till or paybill number, shown even before till payments are connected. */
   tillNumber?: string | null;
   onCancel: () => void;
@@ -144,7 +144,7 @@ export function PayDialog({
           )
         )}
         {tab === "till" && tillPay && (
-          <TillPay totalCents={mpesaCents} tillNumber={tillPay.number} onCancel={onCancel} pay={async (paymentId) => {
+          <TillPay totalCents={mpesaCents} tillNumber={tillPay.number} problem={tillPay.problem} onUseCode={() => { setTab("code"); setError(null); }} onCancel={onCancel} pay={async (paymentId) => {
             try {
               const r = await completeTillPaymentSale({ lines, paymentId, cashCents: cashPart });
               if (r.ok) onDone({ saleId: r.saleId, receiptNo: r.receiptNo, totalCents: r.totalCents, changeCents: 0, method: "mpesa", mpesaCode: r.mpesaCode, payerName: r.payerName, cashCents: cashPart });
@@ -347,7 +347,7 @@ type TillPayment = Awaited<ReturnType<typeof tillPayments>>[number];
  * The customer pays to the till from their own phone. Safaricom tells Billie, and the
  * payment shows here with their name; the cashier taps it to finish the sale.
  */
-function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number; tillNumber: string | null; pay: (id: number) => Promise<void>; onCancel: () => void }) {
+function TillPay({ totalCents, tillNumber, problem, onUseCode, pay, onCancel }: { totalCents: number; tillNumber: string | null; problem: string | null; onUseCode: () => void; pay: (id: number) => Promise<void>; onCancel: () => void }) {
   const [rows, setRows] = useState<TillPayment[] | null>(null);
   const [pending, start] = useTransition();
   const [openedAt] = useState(() => Date.now());
@@ -406,6 +406,12 @@ function TillPay({ totalCents, tillNumber, pay, onCancel }: { totalCents: number
         <p className="mt-4 text-sm text-slate-500">Loading…</p>
       ) : (
         <>
+          {problem && matches.length === 0 && (
+            <div className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">
+              {problem} The owner can fix this in Shop settings › Connect again. Until then, check the customer&apos;s M-Pesa message and{" "}
+              <button type="button" className="font-semibold underline" onClick={onUseCode}>use the M-Pesa code</button>.
+            </div>
+          )}
           {matches.length === 0 && (
             <div className="mt-4 flex items-center gap-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
               <span className="h-5 w-5 animate-spin rounded-full border-2 border-teal-200 border-t-teal-700" aria-hidden />

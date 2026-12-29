@@ -11,6 +11,8 @@ import { retryEtims } from "@/lib/etims-sync";
 import { setupTill } from "./actions";
 import { getOwnerAccess } from "@/lib/billing-store";
 import { formatShopDate } from "@/lib/time";
+import { c2bUrls, lastTillPaymentAt } from "@/lib/till-payments";
+import { tillConnection, tillProblem } from "@/lib/till-connection";
 
 export default async function PosPage() {
   const till = await getTillSession();
@@ -106,6 +108,10 @@ export default async function PosPage() {
 
   const tillNumber = (shop.mpesaType === "till" ? shop.mpesaTillNumber || shop.mpesaShortcode : shop.mpesaShortcode) || null;
 
+  const tillWarning = shop.c2bRegisteredAt
+    ? tillProblem(tillConnection(shop, c2bUrls(shop.id).confirmation), await lastTillPaymentAt(shop.id))
+    : null;
+
   return (
     <Till
       shopName={shop.name}
@@ -113,7 +119,7 @@ export default async function PosPage() {
       products={products.map((p) => ({ ...p, stock: p.stock === null ? null : Number(p.stock), low: Number(p.low ?? 0) }))}
       mpesaEnabled={shop.mpesaEnabled}
       cashierCanVoid={shop.cashierCanVoid}
-      tillPay={shop.c2bRegisteredAt ? { number: tillNumber } : null}
+      tillPay={shop.c2bRegisteredAt ? { number: tillNumber, problem: tillWarning } : null}
       tillNumber={tillNumber}
       billingNotice={billingNotice}
       receiptHeader={{ name: shop.name, location: shop.location, phone: shop.phone, kraPin: shop.kraPin, footer: shop.receiptFooter }}
