@@ -1,0 +1,1 @@
+ALTER TABLE `shops` ADD `c2b_registered_for` varchar(64);

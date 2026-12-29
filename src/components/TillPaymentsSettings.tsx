@@ -2,21 +2,14 @@ import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { registerTillPaymentsAction } from "@/app/dashboard/shops/actions";
 import { formatShopTime } from "@/lib/time";
+import { tillConnection, type TillConnectionShop } from "@/lib/till-connection";
 
-type Shop = {
-  id: number;
-  mpesaEnabled: boolean;
-  mpesaType: "paybill" | "till";
-  mpesaShortcode: string | null;
-  mpesaTillNumber: string | null;
-  c2bRegisteredAt: Date | null;
-  c2bRegisteredUrl: string | null;
-};
+type Shop = TillConnectionShop & { id: number };
 
 /** Connects "customer pays to the till, Billie shows their name" (Safaricom C2B). */
-export function TillPaymentsSettings({ shop, confirmationUrl }: { shop: Shop; confirmationUrl: string }) {
-  const registered = !!shop.c2bRegisteredAt;
-  const moved = registered && shop.c2bRegisteredUrl !== confirmationUrl.slice(0, 255);
+export function TillPaymentsSettings({ shop, confirmationUrl, lastPaymentAt }: { shop: Shop; confirmationUrl: string; lastPaymentAt: Date | null }) {
+  const state = tillConnection(shop, confirmationUrl);
+  const registered = state !== "none";
   const till = shop.mpesaType === "till" ? shop.mpesaTillNumber : null;
   return (
     <ActionForm action={registerTillPaymentsAction} className="mt-6 space-y-3 rounded-lg border border-slate-200 p-4">
@@ -29,16 +22,43 @@ export function TillPaymentsSettings({ shop, confirmationUrl }: { shop: Shop; co
           {shop.mpesaShortcode && <>{shop.mpesaType === "till" ? "store number" : "paybill"} <b>{shop.mpesaShortcode}</b></>}
         </p>
       )}
-      {registered && !moved && (
+      {state === "ok" && (
         <p className="text-sm text-slate-600">
           <span className="mr-1 inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 font-semibold text-emerald-800">Connected</span>
           since {formatShopTime(shop.c2bRegisteredAt!)}. Payments to the till appear on the till screen with the customer&apos;s name.
         </p>
       )}
-      {moved && (
-        <p className="rounded bg-amber-100 p-2 text-sm text-amber-900">
-          Billie&apos;s web address has changed since this was connected. Press <b>Connect again</b> so Safaricom sends payments to the new address.
+      {state === "moved" && (
+        <Warning>Billie&apos;s web address has changed since this was connected. Press <b>Connect again</b> so Safaricom sends payments to the new address.</Warning>
+      )}
+      {state === "changed" && (
+        <Warning>
+          The till, store number or mode has changed since this was connected, so payments to this till do <b>not</b> reach Billie. Check the
+          numbers above, then press <b>Connect again</b>.
+        </Warning>
+      )}
+      {state === "testing" && (
+        <Warning>
+          M-Pesa is in <b>Testing (sandbox)</b> mode. Real payments never reach Billie in this mode. Change Mode to Live above with your live
+          keys, save, then press <b>Connect again</b>.
+        </Warning>
+      )}
+      {state === "unverified" && (
+        <Warning>
+          Connected {formatShopTime(shop.c2bRegisteredAt!)}, but Billie did not keep a record of which till that was for. If payments are not
+          arriving, press <b>Connect again</b>.
+        </Warning>
+      )}
+      {registered && (
+        <p className="text-sm text-slate-600">
+          Last payment that reached Billie: <b>{lastPaymentAt ? formatShopTime(lastPaymentAt) : "none yet"}</b>
         </p>
+      )}
+      {shop.mpesaType === "till" && !!shop.mpesaShortcode && (!shop.mpesaTillNumber || shop.mpesaTillNumber === shop.mpesaShortcode) && (
+        <Warning>
+          Check the store number. Safaricom usually gives a till two different numbers: the till number customers pay to, and a store number.
+          The short code above should be the store number.
+        </Warning>
       )}
       {!registered && (
         <p className="text-sm text-slate-600">
@@ -48,10 +68,14 @@ export function TillPaymentsSettings({ shop, confirmationUrl }: { shop: Shop; co
         </p>
       )}
       <p className="text-xs text-slate-500">
-        On a live till, Safaricom may only let you connect once. If you are moving Billie to your own domain soon, do that first. If it
-        says the URL is already registered, ask Safaricom (apisupport@safaricom.co.ke) to clear it for your short code.
+        Safaricom keeps one address per store number. If it says the URL is already registered, open Self Service, then URL Management on the
+        Safaricom developer portal, delete the old address and connect again, or ask apisupport@safaricom.co.ke to clear it.
       </p>
       <SubmitButton>{registered ? "Connect again" : "Connect till payments"}</SubmitButton>
     </ActionForm>
   );
+}
+
+function Warning({ children }: { children: React.ReactNode }) {
+  return <p className="rounded bg-amber-100 p-2 text-sm text-amber-900">{children}</p>;
 }

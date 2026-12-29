@@ -64,6 +64,13 @@
       "when": 1798461378262,
       "tag": "0008_purchasing",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1798536597759,
+      "tag": "0009_till_connection",
+      "breakpoints": true
     }
   ]
 }
