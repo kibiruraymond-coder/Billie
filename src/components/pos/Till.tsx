@@ -461,7 +461,7 @@ export function Till({
       {done && <DoneDialog result={done} cart={lastCart} seller={seller.name} header={receiptHeader} onNext={newSale} />}
       {showStock && <StockList products={products} onClose={() => { setShowStock(false); focusSearch(); }} />}
       {closing && <CloseTill queued={queued} onCancel={() => setClosing(false)} />}
-      {showRecent && <RecentSales canVoid={seller.role !== "cashier" || cashierCanVoid} onClose={() => { setShowRecent(false); router.refresh(); }} />}
+      {showRecent && <RecentSales ownShiftOnly={seller.role === "cashier"} canVoid={seller.role !== "cashier" || cashierCanVoid} onClose={() => { setShowRecent(false); router.refresh(); }} />}
     </div>
   );
 }

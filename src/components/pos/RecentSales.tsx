@@ -6,15 +6,16 @@ import { formatShopTime } from "@/lib/time";
 
 type Row = Awaited<ReturnType<typeof recentSales>>[number];
 
-export function RecentSales({ canVoid, onClose }: { canVoid: boolean; onClose: () => void }) {
+export function RecentSales({ canVoid, ownShiftOnly, onClose }: { canVoid: boolean; /** Cashiers only see sales since they opened the till. */ ownShiftOnly: boolean; onClose: () => void }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [voiding, setVoiding] = useState<Row | null>(null);
   const [reason, setReason] = useState("");
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [loadFailed, setLoadFailed] = useState(false);
 
-  const load = () => recentSales().then(setRows).catch(() => setRows([]));
+  const load = () => recentSales().then((r) => { setRows(r); setLoadFailed(false); }).catch(() => setLoadFailed(true));
   useEffect(() => { load(); }, []);
 
   const doVoid = () =>
@@ -56,6 +57,10 @@ export function RecentSales({ canVoid, onClose }: { canVoid: boolean; onClose: (
               <button type="button" className="btn-danger" disabled={pending} onClick={doVoid}>{pending ? "Voiding…" : "Void sale"}</button>
             </div>
           </div>
+        ) : loadFailed ? (
+          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+            The list could not be loaded. Check the internet, then close this and open it again, or reload the page (F5). Sales already saved are safe.
+          </p>
         ) : rows === null ? (
           <p className="text-sm text-slate-500">Loading…</p>
         ) : (
@@ -70,7 +75,9 @@ export function RecentSales({ canVoid, onClose }: { canVoid: boolean; onClose: (
                 )}
               </li>
             ))}
-            {rows.length === 0 && <li className="py-4 text-center text-slate-500">No sales yet.</li>}
+            {rows.length === 0 && <li className="py-4 text-center text-slate-500">
+              {ownShiftOnly ? "No sales since you opened this till. The owner can see earlier sales in Dashboard, Sales." : "No sales yet."}
+            </li>}
           </ul>
         )}
       </div>
