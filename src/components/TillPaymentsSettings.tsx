@@ -1,6 +1,6 @@
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
-import { registerTillPaymentsAction } from "@/app/dashboard/shops/actions";
+import { checkTillAddressAction, registerTillPaymentsAction } from "@/app/dashboard/shops/actions";
 import { formatShopTime } from "@/lib/time";
 import { tillConnection, type TillConnectionShop } from "@/lib/till-connection";
 
@@ -10,9 +10,12 @@ type Shop = TillConnectionShop & { id: number };
 export function TillPaymentsSettings({ shop, confirmationUrl, lastPaymentAt }: { shop: Shop; confirmationUrl: string; lastPaymentAt: Date | null }) {
   const state = tillConnection(shop, confirmationUrl);
   const registered = state !== "none";
+  // A payment that arrived after connecting proves it works, even without a record of which till it was for.
+  const heard = !!lastPaymentAt && !!shop.c2bRegisteredAt && lastPaymentAt > shop.c2bRegisteredAt;
   const till = shop.mpesaType === "till" ? shop.mpesaTillNumber : null;
   return (
-    <ActionForm action={registerTillPaymentsAction} className="mt-6 space-y-3 rounded-lg border border-slate-200 p-4">
+    <div className="mt-6 space-y-3 rounded-lg border border-slate-200 p-4">
+    <ActionForm action={registerTillPaymentsAction} className="space-y-3">
       <input type="hidden" name="id" value={shop.id} />
       <h3 className="font-semibold">M-Pesa &quot;Paid to till&quot;</h3>
       {(till || shop.mpesaShortcode) && (
@@ -22,7 +25,7 @@ export function TillPaymentsSettings({ shop, confirmationUrl, lastPaymentAt }: {
           {shop.mpesaShortcode && <>{shop.mpesaType === "till" ? "store number" : "paybill"} <b>{shop.mpesaShortcode}</b></>}
         </p>
       )}
-      {state === "ok" && (
+      {(state === "ok" || (state === "unverified" && heard)) && (
         <p className="text-sm text-slate-600">
           <span className="mr-1 inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 font-semibold text-emerald-800">Connected</span>
           since {formatShopTime(shop.c2bRegisteredAt!)}. Payments to the till appear on the till screen with the customer&apos;s name.
@@ -43,10 +46,10 @@ export function TillPaymentsSettings({ shop, confirmationUrl, lastPaymentAt }: {
           keys, save, then press <b>Connect again</b>.
         </Warning>
       )}
-      {state === "unverified" && (
+      {state === "unverified" && !heard && (
         <Warning>
-          Connected {formatShopTime(shop.c2bRegisteredAt!)}, but Billie did not keep a record of which till that was for. If payments are not
-          arriving, press <b>Connect again</b>.
+          Connected {formatShopTime(shop.c2bRegisteredAt!)}, but Billie did not keep a record of which till that was for, and no payment has
+          arrived since. Use <b>Check connection</b> below.
         </Warning>
       )}
       {registered && (
@@ -68,11 +71,21 @@ export function TillPaymentsSettings({ shop, confirmationUrl, lastPaymentAt }: {
         </p>
       )}
       <p className="text-xs text-slate-500">
-        Safaricom keeps one address per store number. If it says the URL is already registered, open Self Service, then URL Management on the
-        Safaricom developer portal, delete the old address and connect again, or ask apisupport@safaricom.co.ke to clear it.
+        Safaricom keeps one address per store number. In URL Management on the Safaricom developer portal, the Confirmation address
+        should be:
+        <br />
+        <code className="break-all">{confirmationUrl}</code>
       </p>
       <SubmitButton>{registered ? "Connect again" : "Connect till payments"}</SubmitButton>
     </ActionForm>
+    {registered && (
+      <ActionForm action={checkTillAddressAction} className="space-y-2 border-t border-slate-200 pt-3">
+        <input type="hidden" name="id" value={shop.id} />
+        <p className="text-sm text-slate-600">Payments not showing? Check that nothing is blocking Safaricom from reaching Billie.</p>
+        <SubmitButton className="btn-secondary" pendingText="Checking…">Check connection</SubmitButton>
+      </ActionForm>
+    )}
+    </div>
   );
 }
 

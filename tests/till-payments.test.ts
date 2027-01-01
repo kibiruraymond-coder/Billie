@@ -89,6 +89,34 @@ describe.skipIf(!url)("using a till payment for a sale", () => {
     expect((await tp.unclaimedTillPayments(shopId)).map((l) => l.payerName)).toEqual(["PETER"]);
   });
 
+  it("notices when the web host blocks calls that are not from a browser", async () => {
+    const http = await import("node:http");
+    let mode = "ok";
+    const seen: string[] = [];
+    const server = http.createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      if (mode === "blocked") {
+        res.statusCode = 403;
+        return res.end("<title>Checking your browser before accessing</title>");
+      }
+      res.end(JSON.stringify({ ResultCode: 0, ResultDesc: "Accepted" }));
+    });
+    await new Promise<void>((r) => server.listen(0, r));
+    const before = process.env.APP_URL;
+    process.env.APP_URL = `http://localhost:${(server.address() as { port: number }).port}`;
+    try {
+      expect(await tp.tillAddressProblem(shopId)).toBeNull();
+      expect(seen[0]).toMatch(/^POST .*\/validate$/);
+      mode = "blocked";
+      expect(await tp.tillAddressProblem(shopId)).toMatch(/blocking Safaricom \(error 403\)/);
+    } finally {
+      await new Promise((r) => server.close(r));
+      expect(await tp.tillAddressProblem(shopId)).toMatch(/could not be reached/);
+      if (before === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = before;
+    }
+  });
+
   it("registers the shop's address with Safaricom", async () => {
     const http = await import("node:http");
     const bodies: Record<string, string>[] = [];
