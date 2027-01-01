@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ActionForm } from "@/components/ActionForm";
+import { PasswordInput } from "@/components/PasswordInput";
 import { SubmitButton } from "@/components/SubmitButton";
 import { login } from "../actions";
 
@@ -16,7 +17,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </div>
         <div>
           <label className="label" htmlFor="password">Password</label>
-          <input className="input" id="password" name="password" type="password" autoComplete="current-password" required />
+          <PasswordInput id="password" name="password" autoComplete="current-password" required />
         </div>
         <SubmitButton className="btn-primary w-full" pendingText="Logging in…">Log in</SubmitButton>
       </ActionForm>
