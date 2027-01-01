@@ -46,7 +46,7 @@ Next.js 16 (App Router, server actions), TypeScript, Tailwind CSS 4, Drizzle ORM
    - `DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/DATABASE`
    - `SESSION_SECRET=` a random string of at least 32 characters
    - `SECRETS_KEY=` another random string, used to encrypt each shop's M-Pesa keys. Never change it once shops have saved keys.
-   - `APP_URL=https://your-domain` so Safaricom knows where to send payment results
+   - `APP_URL=https://your-domain` so Safaricom knows where to send payment results. Use your own domain with Hostinger's CDN disabled: on a temporary hostingersite.com address the CDN blocks Safaricom's calls and cannot be turned off
 5. Turn on HTTPS for the domain. M-Pesa payment confirmations need it.
 
 ## M-Pesa set-up for a shop

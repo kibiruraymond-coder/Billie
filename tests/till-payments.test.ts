@@ -108,10 +108,18 @@ describe.skipIf(!url)("using a till payment for a sale", () => {
       expect(await tp.tillAddressProblem(shopId)).toBeNull();
       expect(seen[0]).toMatch(/^POST .*\/validate$/);
       mode = "blocked";
-      expect(await tp.tillAddressProblem(shopId)).toMatch(/blocking Safaricom \(error 403\)/);
+      expect(await tp.tillAddressProblem(shopId)).toMatch(/error 403.*blocks Safaricom.*press Disable/);
     } finally {
       await new Promise((r) => server.close(r));
       expect(await tp.tillAddressProblem(shopId)).toMatch(/could not be reached/);
+      // On Hostinger's temporary address the owner can't switch the block off.
+      process.env.APP_URL = "https://some-shop.hostingersite.com";
+      const real = globalThis.fetch;
+      globalThis.fetch = async () => new Response("<title>Checking your browser</title>", { status: 403 });
+      const temp = await tp.tillAddressProblem(shopId);
+      globalThis.fetch = real;
+      expect(temp).toMatch(/own domain/);
+      expect(temp).not.toMatch(/Disable/);
       if (before === undefined) delete process.env.APP_URL;
       else process.env.APP_URL = before;
     }

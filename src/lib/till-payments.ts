@@ -71,10 +71,14 @@ export async function tillAddressProblem(shopId: number): Promise<string | null>
   const body = (await res.json().catch(() => null)) as { ResultCode?: number } | null;
   if (res.status === 200 && body?.ResultCode === 0) return null;
   if (res.status === 404) return "Billie's web address (APP_URL) does not lead to this Billie, so Safaricom cannot deliver payments.";
-  return (
-    `The web host is blocking Safaricom (error ${res.status}), so payments cannot reach Billie. In Hostinger, open Websites, Manage site, ` +
-    "Performance, CDN, and press Disable (or Manage, Security, and set the level to Low). Wait 5 minutes and check again."
-  );
+  if (res.status !== 403 && res.status !== 429 && res.status !== 503) {
+    return `Billie's web address gave an unexpected answer (${res.status}), so Safaricom may not be able to deliver payments. Check that APP_URL is the exact address Billie opens on.`;
+  }
+  const blocked = `The web host is turning away calls that do not come from a browser (error ${res.status}), which blocks Safaricom, so payments cannot reach Billie.`;
+  // Hostinger does not let sites on its free temporary address change this.
+  return new URL(c2bUrls(shopId).validation).hostname.endsWith(".hostingersite.com")
+    ? `${blocked} This cannot be turned off on a temporary hostingersite.com address: Billie needs to move to its own domain first.`
+    : `${blocked} In Hostinger, open Websites, Manage site, Performance, CDN, and press Disable. Wait 5 minutes and check again.`;
 }
 
 /** When a payment to the till last reached Billie, if ever. */
