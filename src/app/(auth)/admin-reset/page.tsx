@@ -1,4 +1,5 @@
 import { ActionForm } from "@/components/ActionForm";
+import { PasswordInput } from "@/components/PasswordInput";
 import { SubmitButton } from "@/components/SubmitButton";
 import { adminReset } from "../actions";
 
@@ -17,11 +18,11 @@ export default function AdminResetPage() {
         </div>
         <div>
           <label className="label" htmlFor="code">Reset code</label>
-          <input className="input" id="code" name="code" type="password" autoComplete="off" required />
+          <PasswordInput id="code" name="code" autoComplete="off" required />
         </div>
         <div>
           <label className="label" htmlFor="password">New password</label>
-          <input className="input" id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+          <PasswordInput id="password" name="password" autoComplete="new-password" minLength={8} required />
         </div>
         <SubmitButton className="btn-primary w-full" pendingText="Saving…">Set password and open admin</SubmitButton>
       </ActionForm>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ActionForm } from "@/components/ActionForm";
+import { PasswordInput } from "@/components/PasswordInput";
 import { SubmitButton } from "@/components/SubmitButton";
 import { signup } from "../actions";
 
@@ -31,7 +32,7 @@ export default function SignupPage() {
         </div>
         <div>
           <label className="label" htmlFor="password">Password</label>
-          <input className="input" id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+          <PasswordInput id="password" name="password" autoComplete="new-password" minLength={8} required />
         </div>
         <SubmitButton className="btn-primary w-full" pendingText="Creating…">Create account</SubmitButton>
       </ActionForm>
