@@ -38,8 +38,9 @@ export async function registerTillPayments(shop: typeof schema.shops.$inferSelec
     const ours = shop.c2bRegisteredUrl === urls.confirmation.slice(0, 255) && sameShortcode(shop.c2bRegisteredFor, connectionKey(shop));
     if (!ours) {
       throw new SaleError(
-        `${e.message}. Another address is saved for ${shop.mpesaShortcode}, so payments may be going there and not to Billie. ` +
-          "On the Safaricom developer portal, open Self Service, then URL Management, delete the old address, and press Connect again here.",
+        `${e.message}. Safaricom already has an address for ${shop.mpesaShortcode}. On the Safaricom developer portal, open Self Service, then ` +
+          `URL Management, and look at the Confirmation address. If it is ${urls.confirmation} it is already right: leave it. ` +
+          "Only if it is different, delete it there and press Connect again here.",
       );
     }
   }
@@ -47,6 +48,33 @@ export async function registerTillPayments(shop: typeof schema.shops.$inferSelec
     .update(schema.shops)
     .set({ c2bRegisteredAt: new Date(), c2bRegisteredUrl: urls.confirmation.slice(0, 255), c2bRegisteredFor: connectionKey(shop) })
     .where(eq(schema.shops.id, shop.id));
+}
+
+/**
+ * Calls the shop's own address from outside, the way Safaricom does (no browser, no cookies), to catch a host or
+ * firewall that turns such calls away. Uses "validate", which never saves anything. Null when it gets through.
+ */
+export async function tillAddressProblem(shopId: number): Promise<string | null> {
+  let res: Response;
+  try {
+    res = await fetch(c2bUrls(shopId).validation, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    return "Billie's web address could not be reached from outside, so Safaricom cannot deliver payments. Check that the APP_URL setting is right and the site is up.";
+  }
+  const body = (await res.json().catch(() => null)) as { ResultCode?: number } | null;
+  if (res.status === 200 && body?.ResultCode === 0) return null;
+  if (res.status === 404) return "Billie's web address (APP_URL) does not lead to this Billie, so Safaricom cannot deliver payments.";
+  return (
+    `The web host is blocking Safaricom (error ${res.status}), so payments cannot reach Billie. In Hostinger, open Websites, Manage site, ` +
+    "Performance, CDN, and press Disable (or Manage, Security, and set the level to Low). Wait 5 minutes and check again."
+  );
 }
 
 /** When a payment to the till last reached Billie, if ever. */

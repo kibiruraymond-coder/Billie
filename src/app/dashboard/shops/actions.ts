@@ -8,7 +8,7 @@ import { setCurrentShop } from "@/lib/current-shop";
 import { str, type FormState } from "@/lib/form";
 import { encrypt } from "@/lib/crypto";
 import { initEtimsDevice } from "@/lib/etims-sync";
-import { registerTillPayments } from "@/lib/till-payments";
+import { registerTillPayments, tillAddressProblem } from "@/lib/till-payments";
 import { SaleError } from "@/lib/sales";
 
 function fields(fd: FormData) {
@@ -139,5 +139,18 @@ export async function registerTillPaymentsAction(_: FormState, fd: FormData): Pr
     throw e;
   }
   revalidatePath(`/dashboard/shops/${id}`);
+  const problem = await tillAddressProblem(id);
+  if (problem) return { error: `Connected with Safaricom, but: ${problem}` };
   return { ok: "Connected. Payments made straight to your till will now show on the till with the customer's name." };
+}
+
+/** Checks that payment notices can get through to Billie. Changes nothing. */
+export async function checkTillAddressAction(_: FormState, fd: FormData): Promise<FormState> {
+  const owner = await requireWritableOwner();
+  const id = Number(fd.get("id"));
+  const [shop] = await db.select({ id: schema.shops.id }).from(schema.shops).where(and(eq(schema.shops.id, id), eq(schema.shops.ownerId, owner.id)));
+  if (!shop) return { error: "Shop not found" };
+  const problem = await tillAddressProblem(id);
+  if (problem) return { error: problem };
+  return { ok: "No block found: Billie's address answers from outside. To be sure, pay KES 10 to the till and watch the till screen." };
 }
