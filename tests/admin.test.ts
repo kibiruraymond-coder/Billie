@@ -1,6 +1,6 @@
 // Billie's own admin: customer status, search, renewals and money per month.
 import { describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
+import { readXlsx } from "@/lib/xlsx-reader";
 import { access, type Account } from "@/lib/billing";
 import {
   customerStatus, filterCustomers, inRange, intlPhone, nextRenewalCents, periodRange, reminderText,
@@ -105,9 +105,11 @@ describe("admin money", () => {
     expect(inRange(p, periodRange("last_month", now))).toHaveLength(1);
     expect(inRange(p, periodRange("all", now))).toHaveLength(2);
   });
-  it("exports customers to Excel", () => {
+  it("exports customers to Excel", async () => {
     const buf = customersWorkbook([cust({ plan: "owned" }, { businessName: "Duka" }, { totalPaidCents: 3_000_000 })]);
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(XLSX.read(buf).Sheets.Customers, { header: 1 });
+    const sheets = await readXlsx(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
+    expect(sheets.map((s) => s.name)).toEqual(["Customers"]);
+    const rows = sheets[0].rows;
     expect(rows[0]).toEqual(CUSTOMER_HEADER);
     expect(rows[1]).toEqual(expect.arrayContaining(["Duka", "Bought", "Paid", 30000]));
   });
